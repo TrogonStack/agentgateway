@@ -413,3 +413,32 @@ async fn streamed_tool_call_only_reply_has_no_message_item() {
 		.collect();
 	assert_eq!(types, ["function_call"]);
 }
+
+// A streamed reply that called a tool before writing text replays as the call followed by
+// the message, but the tool result must directly follow the one assistant message with the call.
+#[rstest::rstest]
+#[case::easy_text(json!({"role": "assistant", "content": "Running it."}))]
+#[case::easy_parts(json!({"role": "assistant", "content": [{"type": "output_text", "text": "Running it."}]}))]
+#[case::typed_output(json!({
+	"type": "message", "role": "assistant", "id": "msg_1", "status": "completed",
+	"content": [{"type": "output_text", "text": "Running it.", "annotations": []}]
+}))]
+fn responses_to_completions_merges_assistant_text_after_a_tool_call(#[case] text_message: Value) {
+	let messages = translated_messages(json!([
+		{"role": "user", "content": "run it"},
+		{"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "{}"},
+		text_message,
+		{"type": "function_call_output", "call_id": "c1", "output": "ok"}
+	]));
+
+	let roles: Vec<_> = messages
+		.iter()
+		.map(|m| m["role"].as_str().unwrap())
+		.collect();
+	assert_eq!(roles, ["user", "assistant", "tool"], "{messages:?}");
+	assert_eq!(messages[1]["tool_calls"][0]["id"], "c1");
+	assert!(
+		messages[1]["content"].to_string().contains("Running it."),
+		"{messages:?}"
+	);
+}
