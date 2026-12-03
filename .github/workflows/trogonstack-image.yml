@@ -9,6 +9,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       release:
@@ -20,12 +21,16 @@ permissions:
   contents: read
 
 env:
-  # A pull request pushes only when it comes from this repository, so fork PRs
-  # build without a registry write.
-  PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+  # Pull requests always build, but push only when they come from this
+  # repository and carry the image:publish label. Every push leaves an image in
+  # the registry that nothing deletes, so it is opt-in for the PRs that need a
+  # build to test.
+  PUSH: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'image:publish')) }}
 
 jobs:
   build:
+    # Adding any other label is not a reason to rebuild.
+    if: github.event.action != 'labeled' || github.event.label.name == 'image:publish'
     strategy:
       matrix:
         include:
@@ -93,7 +98,7 @@ jobs:
   merge:
     needs: build
     # The job-level if cannot read env, so the PUSH condition is repeated.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'image:publish'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
