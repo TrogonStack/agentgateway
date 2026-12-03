@@ -359,3 +359,57 @@ fn responses_to_completions_drops_an_empty_assistant_message_without_tool_calls(
 		.collect();
 	assert_eq!(roles, ["user", "user"], "{messages:?}");
 }
+
+#[rstest::rstest]
+fn completions_to_responses_omits_the_message_item_for_a_tool_call_only_reply(
+	#[values(json!(null), json!(""))] content: Value,
+) {
+	let body = json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 1772656915,
+		"model": "gpt-5.1",
+		"choices": [{
+			"index": 0,
+			"message": {
+				"role": "assistant",
+				"content": content,
+				"tool_calls": [{
+					"id": "c1",
+					"type": "function",
+					"function": {"name": "shell", "arguments": "{}"}
+				}]
+			},
+			"finish_reason": "tool_calls"
+		}]
+	});
+
+	let response = translate(body.to_string().as_bytes());
+	let types: Vec<_> = response["output"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|item| item["type"].as_str().unwrap())
+		.collect();
+	assert_eq!(types, ["function_call"]);
+}
+
+#[tokio::test]
+async fn streamed_tool_call_only_reply_has_no_message_item() {
+	let chunks = [
+		chunk(json!({"role": "assistant", "content": ""}), None),
+		chunk(
+			json!({"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+				"function": {"name": "shell", "arguments": "{}"}}]}),
+			None,
+		),
+		chunk(json!({}), Some("tool_calls")),
+	];
+
+	let done = streamed_done_items(&chunks).await;
+	let types: Vec<_> = done
+		.iter()
+		.map(|event| event["item"]["type"].as_str().unwrap())
+		.collect();
+	assert_eq!(types, ["function_call"]);
+}
