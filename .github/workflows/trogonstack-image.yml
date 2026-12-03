@@ -22,15 +22,15 @@ permissions:
 
 env:
   # Pull requests always build, but push only when they come from this
-  # repository and carry the publish-image label. Every push leaves an image in
+  # repository and carry the image:publish label. Every push leaves an image in
   # the registry that nothing deletes, so it is opt-in for the PRs that need a
   # build to test.
-  PUSH: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'publish-image')) }}
+  PUSH: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'image:publish')) }}
 
 jobs:
   build:
     # Adding any other label is not a reason to rebuild.
-    if: github.event.action != 'labeled' || github.event.label.name == 'publish-image'
+    if: github.event.action != 'labeled' || github.event.label.name == 'image:publish'
     strategy:
       matrix:
         include:
@@ -98,7 +98,7 @@ jobs:
   merge:
     needs: build
     # The job-level if cannot read env, so the PUSH condition is repeated.
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'publish-image'))
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'image:publish'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
