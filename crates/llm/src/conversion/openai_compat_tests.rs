@@ -418,7 +418,7 @@ async fn streamed_tool_call_only_reply_has_no_message_item() {
 // the message, but the tool result must directly follow the one assistant message with the call.
 #[rstest::rstest]
 #[case::easy_text(json!({"role": "assistant", "content": "Running it."}))]
-#[case::easy_parts(json!({"role": "assistant", "content": [{"type": "output_text", "text": "Running it."}]}))]
+#[case::easy_parts(json!({"role": "assistant", "content": [{"type": "input_text", "text": "Running it."}]}))]
 #[case::typed_output(json!({
 	"type": "message", "role": "assistant", "id": "msg_1", "status": "completed",
 	"content": [{"type": "output_text", "text": "Running it.", "annotations": []}]
