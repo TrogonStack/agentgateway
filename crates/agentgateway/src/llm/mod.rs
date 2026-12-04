@@ -1345,6 +1345,18 @@ impl AIProvider {
 		bedrock_endpoint: Option<bedrock::BedrockEndpoint>,
 	) -> anyhow::Result<()> {
 		if matches!(route_type, RouteType::Passthrough | RouteType::Detect) {
+			if route_type == RouteType::Detect
+				&& let AIProvider::Custom(provider) = self
+				&& let Some(path) = provider.formats.iter().find_map(|f| {
+					let path = f.path.as_deref()?;
+					req
+						.uri()
+						.path()
+						.ends_with(f.format.detect_path()?)
+						.then_some(path)
+				}) {
+				return http::modify_req_uri(req, |uri| Self::set_path_and_query(uri, path));
+			}
 			if let Some(prefix) = path_prefix {
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
@@ -1485,8 +1497,14 @@ impl AIProvider {
 					.is_some_and(|s| matches!(s, ProviderState::VertexGemini));
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
-						let path =
-							provider.get_path_for_model(route_type, request_model, streaming, native_gemini);
+						let path = if matches!(
+							llm_request.provider_state,
+							Some(ProviderState::VertexBatchEmbedContents)
+						) {
+							provider.embeddings_path(request_model, true)
+						} else {
+							provider.get_path_for_model(route_type, request_model, streaming, native_gemini)
+						};
 						let path = Self::with_path_prefix(&path, path_prefix);
 						Self::set_path_and_query(uri, &path)?;
 						Ok(())
@@ -1891,18 +1909,12 @@ impl AIProvider {
 		// The Gemini wire body carries neither model nor a stream flag; both come from the
 		// URI: models/{model}:generateContent vs models/{model}:streamGenerateContent.
 		let streaming = req.uri().path().ends_with(":streamGenerateContent");
-		if streaming && !query_requests_sse(req.uri()) {
-			// Without alt=sse Google streams a JSON array, which we cannot parse incrementally.
-			// This can never succeed, so answer with a terminal client error rather than an
-			// AIError, which would surface as a retryable 503 and invite SDK retry storms.
-			return Ok(RequestResult::Rejected(google_invalid_argument(
-				"streamGenerateContent requires alt=sse; the JSON-array streaming variant is not supported",
-			)));
-		}
+		let json_stream = streaming && !query_requests_sse(req.uri());
 		let (parts, managed_body, mut req) = self
 			.read_gemini_body_and_default_model::<types::gemini::Request>(policies, req, log)
 			.await?;
 		req.streaming = streaming;
+		req.json_stream = json_stream;
 		self.apply_model_alias(policies, &mut req);
 
 		self
@@ -1944,7 +1956,7 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
-				|provider, req, _, _| provider.render_embeddings_request(req),
+				|provider, req, _, llm| provider.render_embeddings_request(req, llm),
 			)
 			.await
 	}
@@ -2415,6 +2427,7 @@ impl AIProvider {
 	fn render_embeddings_request(
 		&self,
 		req: &types::embeddings::Request,
+		llm: &mut LLMRequest,
 	) -> Result<Vec<u8>, AIError> {
 		match self {
 			AIProvider::Custom(_)
@@ -2423,7 +2436,11 @@ impl AIProvider {
 			| AIProvider::Gemini(_)
 			| AIProvider::Anthropic(_) => serde_json::to_vec(req).map_err(AIError::RequestMarshal),
 			AIProvider::Copilot(_) => conversion::copilot::from_embeddings::translate(req),
-			AIProvider::Vertex(p) => conversion::vertex::from_embeddings::translate(req, p),
+			AIProvider::Vertex(p) => {
+				let (body, state) = conversion::vertex::from_embeddings::translate(req, p)?;
+				llm.provider_state = state;
+				Ok(body)
+			},
 			AIProvider::Bedrock(_) => conversion::bedrock::from_embeddings::translate(req),
 		}
 	}
@@ -3007,8 +3024,17 @@ impl AIProvider {
 			));
 		}
 		let (bytes, count) = match self {
-			AIProvider::Anthropic(_) | AIProvider::Vertex(_) | AIProvider::Bedrock(_) => {
+			AIProvider::Anthropic(_) | AIProvider::Vertex(_) => {
 				types::count_tokens::Response::translate_response(bytes)?
+			},
+			AIProvider::Bedrock(_) => {
+				// Bedrock answers `{"inputTokens": N}`; clients expect the Anthropic shape.
+				let (_, count) = types::count_tokens::Response::translate_response(bytes)?;
+				let body = serde_json::to_vec(&types::count_tokens::Response {
+					input_tokens: count,
+				})
+				.map_err(AIError::ResponseMarshal)?;
+				(Bytes::from(body), count)
 			},
 			AIProvider::Azure(p)
 				if matches!(p.resource_type, azure::AzureResourceType::Foundry)
@@ -3286,6 +3312,7 @@ impl AIProvider {
 		} = logging;
 		let model = req.request_model.clone();
 		let input_format = req.input_format;
+		let gemini_json_stream = req.gemini_json_stream;
 		let bedrock_tool_name_map = bedrock_tool_name_map(&req).cloned();
 		let namespaces = namespace_tool_map(&req).cloned();
 		let chat_translation = if input_format.is_chat() {
@@ -3422,14 +3449,20 @@ impl AIProvider {
 			}
 		};
 
-		if !evaluators.is_empty() {
+		let mut resp = if evaluators.is_empty() {
+			translated
+		} else {
 			// `logger` is owned by the translated body; pass None to avoid double-logging.
-			return Ok(
-				translated
-					.map(|b| b.transform_stream(|b| GuardedSseBody::new(b, evaluators, buffer, None))),
+			translated.map(|b| b.transform_stream(|b| GuardedSseBody::new(b, evaluators, buffer, None)))
+		};
+		if gemini_json_stream {
+			resp.headers_mut().insert(
+				header::CONTENT_TYPE,
+				HeaderValue::from_static("application/json; charset=UTF-8"),
 			);
+			resp = resp.map(|b| agent_llm::parse::sse::to_json_array(b, buffer));
 		}
-		Ok(translated)
+		Ok(resp)
 	}
 
 	async fn read_body_and_default_model<T: RequestType + DeserializeOwned>(
@@ -3653,22 +3686,6 @@ fn query_requests_sse(uri: &::http::Uri) -> bool {
 	})
 }
 
-/// Terminal 400 in the Google error shape, which the Gemini SDKs know how to parse.
-fn google_invalid_argument(message: &str) -> ::http::Response<Body> {
-	let body = serde_json::json!({
-		"error": {
-			"code": 400,
-			"message": message,
-			"status": "INVALID_ARGUMENT",
-		}
-	});
-	::http::Response::builder()
-		.status(::http::StatusCode::BAD_REQUEST)
-		.header(::http::header::CONTENT_TYPE, "application/json")
-		.body(Body::from(body.to_string()))
-		.expect("failed to build gemini error response")
-}
-
 fn strip_translated_query(provider: &AIProvider, req: &mut Request) -> anyhow::Result<()> {
 	let keep_query_key = matches!(provider, AIProvider::Gemini(_))
 		&& !req.headers().contains_key(::http::header::AUTHORIZATION)
@@ -3727,10 +3744,16 @@ fn request_was_translated(
 	route_type != same_format
 }
 
-/// Remove `alt` from the request query, keeping any other parameters (e.g. `key`).
+/// Remove `alt` and its system-parameter spelling `$alt` from the request query, keeping any
+/// other parameters (e.g. `key`). `$alt` takes precedence over `alt` upstream, and
+/// `$alt=json;enum-encoding=int` selects a JSON body with numeric enums.
 fn strip_alt_query(req: &mut Request) {
 	// Removing a parameter from an already-valid URI cannot fail.
-	let _ = http::modify_query_parameters(req.uri_mut(), std::iter::empty::<(&str, &str)>(), ["alt"]);
+	let _ = http::modify_query_parameters(
+		req.uri_mut(),
+		std::iter::empty::<(&str, &str)>(),
+		["alt", "$alt"],
+	);
 }
 
 /// Whether a Bedrock chat request uses the native APIs on `endpoint`, rather than Converse. Runtime

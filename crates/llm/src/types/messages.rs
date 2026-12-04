@@ -533,7 +533,6 @@ impl RequestType for Request {
 			input_format: InputFormat::Messages,
 			cache_convention: crate::CacheTokenConvention::pending(),
 			request_model: model,
-			original_model: None,
 			provider,
 			streaming: self.stream.unwrap_or_default(),
 			params: LLMRequestParams {
@@ -551,8 +550,7 @@ impl RequestType for Request {
 					.and_then(|c| c.effort.as_deref())
 					.and_then(crate::ReasoningEffort::parse),
 			},
-			prompt: Default::default(),
-			provider_state: None,
+			..Default::default()
 		};
 		Ok(llm)
 	}
@@ -1124,6 +1122,8 @@ pub mod typed {
 		/// Tool result content
 		ToolResult {
 			tool_use_id: String,
+			/// Optional on the wire; a result without content reads as empty text.
+			#[serde(default, skip_serializing_if = "ToolResultContent::is_empty_text")]
 			content: ToolResultContent,
 			#[serde(skip_serializing_if = "Option::is_none")]
 			cache_control: Option<CacheControlEphemeral>,
@@ -1167,6 +1167,18 @@ pub mod typed {
 		Text(String),
 		/// An array of content parts with a defined type. For tool messages, only type `text` is supported.
 		Array(Vec<ToolResultContentPart>),
+	}
+
+	impl Default for ToolResultContent {
+		fn default() -> Self {
+			Self::Text(String::new())
+		}
+	}
+
+	impl ToolResultContent {
+		const fn is_empty_text(&self) -> bool {
+			matches!(self, Self::Text(text) if text.is_empty())
+		}
 	}
 
 	#[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1279,6 +1291,7 @@ pub mod typed {
 		fn from(_: CacheControlEphemeral) -> Self {
 			PromptCacheBreakpointParam {
 				mode: super::super::completions::typed::PromptCacheBreakpointParamMode::Explicit,
+				ttl: None,
 			}
 		}
 	}

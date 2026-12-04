@@ -750,6 +750,26 @@ func translatePolicyInheritance(strategy *agentgateway.PolicyStrategy) api.Polic
 }
 
 func processRetriesPolicy(retry *agentgateway.Retry, basePolicyName string, policy types.NamespacedName) (*api.Policy, error) {
+	translatedRetry, err := translateRetry(retry)
+
+	retryPolicy := &api.Policy{
+		Key:  basePolicyName + retryPolicySuffix,
+		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+		Kind: &api.Policy_Traffic{
+			Traffic: &api.TrafficPolicySpec{
+				Kind: &api.TrafficPolicySpec_Retry{Retry: translatedRetry},
+			},
+		},
+	}
+
+	logger.Debug("generated Retry policy",
+		"policy", basePolicyName,
+		"agentgateway_policy", retryPolicy.Name)
+
+	return retryPolicy, err
+}
+
+func translateRetry(retry *agentgateway.Retry) (*api.Retry, error) {
 	translatedRetry := &api.Retry{}
 	var errs []error
 
@@ -787,21 +807,7 @@ func processRetriesPolicy(retry *agentgateway.Retry, basePolicyName string, poli
 		translatedRetry.Condition = string(*retry.Condition)
 	}
 
-	retryPolicy := &api.Policy{
-		Key:  basePolicyName + retryPolicySuffix,
-		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
-		Kind: &api.Policy_Traffic{
-			Traffic: &api.TrafficPolicySpec{
-				Kind: &api.TrafficPolicySpec_Retry{Retry: translatedRetry},
-			},
-		},
-	}
-
-	logger.Debug("generated Retry policy",
-		"policy", basePolicyName,
-		"agentgateway_policy", retryPolicy.Name)
-
-	return retryPolicy, errors.Join(errs...)
+	return translatedRetry, errors.Join(errs...)
 }
 
 func processDirectResponseTraffic(_ PolicyCtx, directResponse *agentgateway.DirectResponse, _ types.NamespacedName) (*api.Policy_Traffic, error) {
@@ -2045,7 +2051,7 @@ func BuildBackendRef(ctx PolicyCtx, ref gwv1.BackendObjectReference, defaultNS s
 		Group: string(group),
 		Kind:  string(kind),
 	}
-	if err := checkBackendRefGrant(ctx, ref, defaultNS, gk); err != nil {
+	if err := CheckBackendRefGrant(ctx, ref, defaultNS, gk); err != nil {
 		return nil, err
 	}
 	if ctx.RouteBackend != nil {
@@ -2054,7 +2060,9 @@ func BuildBackendRef(ctx PolicyCtx, ref gwv1.BackendObjectReference, defaultNS s
 	return ctx.References.PolicyBackend(ctx.Krt, defaultNS, gk, ref.Name, ref.Namespace, ref.Port)
 }
 
-func checkBackendRefGrant(ctx PolicyCtx, ref gwv1.BackendObjectReference, defaultNS string, gk schema.GroupKind) error {
+// CheckBackendRefGrant returns an error if a cross-namespace backendRef from the
+// policy source in ctx is not permitted by ReferenceGrants under the configured mode.
+func CheckBackendRefGrant(ctx PolicyCtx, ref gwv1.BackendObjectReference, defaultNS string, gk schema.GroupKind) error {
 	// Route-like sources follow the route grant mode, which BackendAllowed applies.
 	if ref.Namespace != nil &&
 		string(*ref.Namespace) != defaultNS &&
@@ -2462,7 +2470,7 @@ func referencedBackendsFromPolicy(ctx krt.HandlerContext, policy *agentgateway.A
 		kind := ptr.OrDefault(ref.Kind, wellknown.ServiceKind)
 		group := ptr.OrDefault(ref.Group, "")
 		gk := schema.GroupKind{Group: string(group), Kind: string(kind)}
-		if err := checkBackendRefGrant(PolicyCtx{Krt: ctx, Collections: agw, Grants: grants, SourceGVK: sourceGVK}, ref, policy.Namespace, gk); err != nil {
+		if err := CheckBackendRefGrant(PolicyCtx{Krt: ctx, Collections: agw, Grants: grants, SourceGVK: sourceGVK}, ref, policy.Namespace, gk); err != nil {
 			continue
 		}
 		backends = append(backends, utils.TypedNamespacedName{

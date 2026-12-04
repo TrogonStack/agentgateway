@@ -1889,16 +1889,12 @@ mod passthrough {
 	fn captured_info() -> Arc<Mutex<LLMInfo>> {
 		Arc::new(Mutex::new(LLMInfo {
 			request: LLMRequest {
-				input_tokens: None,
 				input_format: InputFormat::Gemini,
 				cache_convention: CacheTokenConvention::pending(),
 				request_model: "gemini-2.5-flash".into(),
-				original_model: None,
 				provider: "gcp.vertex_ai".into(),
 				streaming: true,
-				params: Default::default(),
-				prompt: None,
-				provider_state: None,
+				..Default::default()
 			},
 			response: LLMResponse::default(),
 		}))
@@ -2080,4 +2076,25 @@ mod passthrough {
 			assert_eq!(captured.lock().unwrap().response.total_tokens, None);
 		}
 	}
+}
+
+#[rstest::rstest]
+#[case::snake_case("thinking_config", json!({ "thinkingBudget": 0 }))]
+#[case::camel_case("thinkingConfig", json!({ "includeThoughts": true }))]
+fn explicit_thinking_config_passes_through(#[case] field: &str, #[case] config: Value) {
+	let mut body = json!({
+		"model": "gemini-2.5-pro",
+		"messages": [{ "role": "user", "content": "x" }],
+		"reasoning_effort": "high"
+	});
+	body[field] = config.clone();
+	let g = to_gemini(body);
+	assert_eq!(g["generationConfig"]["thinkingConfig"], config);
+}
+
+#[test]
+fn reply_without_candidates_or_block_stops() {
+	let r = resp(json!({ "candidates": [], "modelVersion": "gemini-2.5-pro" }));
+	assert_eq!(r["choices"][0]["finish_reason"], "stop");
+	assert_eq!(r["choices"][0]["message"]["content"], "");
 }

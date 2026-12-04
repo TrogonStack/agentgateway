@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use agent_core::metrics::CustomField;
 use agent_core::strng::{RichStrng, Strng};
 use agent_core::telemetry::{
-	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted,
+	OptionExt, ValueBag, current_connection_id, current_request_id, debug, display, quoted, untrusted,
 };
 use agent_core::{Timestamp, strng};
 use bytes::{Buf, Bytes};
@@ -39,8 +39,8 @@ use crate::mcp::{MCPInfo, MCPOperation};
 use crate::proxy::{ProxyResponseReason, dtrace};
 use crate::telemetry::metrics::{
 	CostCatalogLookupLabels, ErrorTypeLabel, GenAIErrorType, GenAILabels, GenAILabelsTokenUsage,
-	GenAIRequestDurationLabels, HTTPLabels, MCPCall, Metrics, OutboundCallKind, OutboundCallLabels,
-	RouteIdentifier, SubstrateRouteLabels,
+	GenAIRequestDurationLabels, HTTPLabels, MCPCall, MCPOutcome, Metrics, OutboundCallKind,
+	OutboundCallLabels, RouteIdentifier, SubstrateRouteLabels, http_method_label,
 };
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log_store, semconv, trc};
@@ -382,10 +382,22 @@ pub type GuardrailLog = AsyncLog<Vec<cel::GuardrailInfo>>;
 /// Per-request accumulator of mcpGuardrails dynamic metadata.
 pub type McpGuardrailsLog = AsyncLog<mcp::guardrails::McpGuardrailsDynamicMetadata>;
 
-#[derive(serde::Serialize, Debug, Default, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct MetricsConfig {
 	pub metric_fields: MetricFields,
 	pub excluded_metrics: FzHashSet<String>,
+	/// Maximum distinct values recorded for each label whose values come from requests.
+	pub label_value_limit: usize,
+}
+
+impl Default for MetricsConfig {
+	fn default() -> Self {
+		Self {
+			metric_fields: Default::default(),
+			excluded_metrics: Default::default(),
+			label_value_limit: crate::telemetry::metrics::DEFAULT_LABEL_VALUE_LIMIT,
+		}
+	}
 }
 
 #[derive(serde::Serialize, Debug, Clone)]
@@ -785,9 +797,6 @@ impl CelLogging {
 			)
 		};
 		executor.upstream_calls = inputs.upstream_calls;
-		if let Some(md) = inputs.mcp_guardrails {
-			executor.mcp_guardrails = cel::ExtensionOrDirect::Direct(Some(md));
-		}
 		CelLoggingExecutor {
 			executor,
 			filter,
@@ -807,7 +816,6 @@ pub struct CelLoggingBuildInputs<'a> {
 	pub llm_response: Option<&'a LLMContext>,
 	pub mcp: Option<&'a MCPInfo>,
 	pub guardrails: Option<&'a Vec<cel::GuardrailInfo>>,
-	pub mcp_guardrails: Option<&'a mcp::guardrails::McpGuardrailsDynamicMetadata>,
 	pub end_time: &'a cel::RequestTime,
 	pub proxy: Option<&'a cel::ProxyContext>,
 	pub source_context: Option<&'a cel::SourceContext>,
@@ -846,6 +854,9 @@ impl DropOnLog {
 		log: &RequestLog,
 		status: Option<crate::http::StatusCode>,
 	) -> bool {
+		if matches!(log.backend_protocol, Some(cel::BackendProtocol::tcp)) {
+			return log.backend_connect_failed;
+		}
 		status.is_none_or(|s| s.is_server_error())
 			|| log.grpc_status.load().is_some_and(|status| {
 				// Only codes indicating a backend failure; client-induced codes (INVALID_ARGUMENT,
@@ -918,15 +929,40 @@ impl DropOnLog {
 		let request_model = llm_response
 			.map(|response| response.request_model.clone())
 			.or_else(|| request.map(|request| request.request_model.clone()));
+		// The request model is client supplied, so only admit it once the upstream accepted it or the
+		// catalog knows it.
+		let admit_request_model = (log.error.is_none()
+			&& log.status.is_some_and(|status| status.is_success()))
+			|| llm_response.is_some_and(|response| {
+				matches!(
+					response.cost_status,
+					Some(CostLookupStatus::Exact | CostLookupStatus::Unpriced)
+				)
+			})
+			|| request_model.as_ref().is_some_and(|model| {
+				log
+					.model_catalog
+					.snapshot()
+					.model(provider.as_str(), model.as_str())
+					.is_some()
+			});
+		let limits = &log.metrics.label_limits;
 		let gen_ai_labels = Arc::new(GenAILabels {
 			gen_ai_operation_name: request
 				.map(|request| gen_ai_operation_name(request.input_format))
 				.map(RichStrng::from)
 				.into(),
 			gen_ai_system: provider.into(),
-			gen_ai_request_model: request_model.into(),
-			gen_ai_response_model: llm_response
-				.and_then(|response| response.response_model.clone())
+			gen_ai_request_model: limits
+				.gen_ai_request_model
+				.limit(request_model, admit_request_model)
+				.into(),
+			gen_ai_response_model: limits
+				.gen_ai_response_model
+				.limit(
+					llm_response.and_then(|response| response.response_model.clone()),
+					true,
+				)
 				.into(),
 			custom: custom_metric_fields.clone(),
 			route: route_identifier.clone(),
@@ -959,13 +995,13 @@ impl DropOnLog {
 				match status {
 					CostLookupStatus::Missing => debug!(
 						provider = %llm_response.provider,
-						request_model = %llm_response.request_model,
+						request_model = llm_response.request_model.as_str(),
 						response_model = ?llm_response.response_model,
 						"no model cost: model not found in catalog"
 					),
 					CostLookupStatus::Unpriced => debug!(
 						provider = %llm_response.provider,
-						request_model = %llm_response.request_model,
+						request_model = llm_response.request_model.as_str(),
 						response_model = ?llm_response.response_model,
 						"no model cost: model found but has no rates"
 					),
@@ -1183,6 +1219,7 @@ impl RequestLog {
 			ate_router_outcome: None,
 			request_handle: None,
 			delegated_provider_request_handle: None,
+			backend_connect_failed: false,
 			request_snapshot: None,
 			response_snapshot: None,
 			source_context: None,
@@ -1260,12 +1297,10 @@ impl RequestLog {
 			rh.times_ejected(),
 			unhealthy,
 		);
-		rh.finish_request(
-			health,
-			end_time.duration_since(&self.start),
-			eviction_duration,
-			restore_health,
-		);
+		// A TCP connection's lifetime is not a response latency.
+		let latency = (!matches!(self.backend_protocol, Some(cel::BackendProtocol::tcp)))
+			.then(|| end_time.duration_since(&self.start));
+		rh.finish_request(health, latency, eviction_duration, restore_health);
 	}
 
 	fn finish_delegated_provider_handle_with_attempt(
@@ -1315,7 +1350,6 @@ impl RequestLog {
 			llm_response,
 			mcp: mcp.filter(|m| !m.is_empty()),
 			guardrails: None,
-			mcp_guardrails: None,
 			end_time: &cel_end_time,
 			source_context: self.source_context.as_ref(),
 			upstream_calls: None,
@@ -1409,6 +1443,8 @@ pub struct RequestLog {
 
 	pub retry_attempt: Option<u8>,
 	pub error: Option<String>,
+	/// For TCP, whether the connection to the backend could not be established.
+	pub backend_connect_failed: bool,
 
 	pub grpc_status: AsyncLog<u8>,
 	pub mcp_status: AsyncLog<mcp::MCPInfo>,
@@ -1528,6 +1564,7 @@ fn gen_ai_operation_name(input_format: InputFormat) -> &'static str {
 		InputFormat::CountTokens | InputFormat::GeminiCountTokens => "count_tokens",
 		InputFormat::Detect(Some(operation)) => match operation {
 			DetectedOperation::Chat => "chat",
+			DetectedOperation::TextCompletion => "text_completion",
 			DetectedOperation::GenerateContent => "generate_content",
 			DetectedOperation::Embeddings => "embeddings",
 			DetectedOperation::CountTokens => "count_tokens",
@@ -1583,6 +1620,15 @@ impl Drop for DropOnLog {
 			};
 
 			let is_tcp = matches!(&log.backend_protocol, &Some(cel::BackendProtocol::tcp));
+			// HTTP requests record a status once the final response is produced, so a missing status
+			// means the request was dropped because the client went away.
+			let downstream_disconnect = !is_tcp && log.status.is_none();
+			if downstream_disconnect {
+				log.reason = Some(ProxyResponseReason::DownstreamDisconnect);
+				log
+					.error
+					.get_or_insert_with(|| "client disconnected before response".to_string());
+			}
 
 			let mut http_labels = HTTPLabels {
 				backend: log
@@ -1592,7 +1638,7 @@ impl Drop for DropOnLog {
 					.into(),
 				protocol: log.backend_protocol.into(),
 				route: route_identifier.clone(),
-				method: log.method.clone().into(),
+				method: log.method.as_ref().map(http_method_label).into(),
 				status: log.status.as_ref().map(|s| s.as_u16()).into(),
 				reason: log.reason.into(),
 				custom: CustomField::default(),
@@ -1619,7 +1665,6 @@ impl Drop for DropOnLog {
 
 			let mcp = log.mcp_status.take();
 			let guardrails = log.guardrails.take().filter(|g| !g.is_empty());
-			let mcp_guardrails = log.mcp_guardrails.take();
 			let request_handle = log.request_handle.take();
 			let delegated_provider_request_handle = log.delegated_provider_request_handle.take();
 			let cel_end_time = cel::RequestTime(end_time.as_datetime());
@@ -1646,24 +1691,26 @@ impl Drop for DropOnLog {
 				llm_response: llm_response.as_ref(),
 				mcp: mcp.as_ref().filter(|m| !m.is_empty()),
 				guardrails: guardrails.as_ref(),
-				mcp_guardrails: mcp_guardrails.as_ref(),
 				end_time: &cel_end_time,
 				proxy: Some(&proxy_timing),
 				source_context: log.source_context.as_ref(),
 				upstream_calls: Some(&upstream_calls),
 			});
-			if let Some(rh) = delegated_provider_request_handle {
-				log.finish_delegated_provider_handle_with_attempt(
-					rh,
-					end_time,
-					log.status,
-					log.retry_after,
-					&cel_exec,
-					request_handle.is_some(),
-				);
-			}
-			if let Some(rh) = request_handle {
-				log.finish_request_handle(rh, end_time, &cel_exec, &log.health_policy);
+			// A client disconnect says nothing about the backend's health, so no result is recorded.
+			if !downstream_disconnect {
+				if let Some(rh) = delegated_provider_request_handle {
+					log.finish_delegated_provider_handle_with_attempt(
+						rh,
+						end_time,
+						log.status,
+						log.retry_after,
+						&cel_exec,
+						request_handle.is_some(),
+					);
+				}
+				if let Some(rh) = request_handle {
+					log.finish_request_handle(rh, end_time, &cel_exec, &log.health_policy);
+				}
 			}
 
 			let custom_metric_fields = CustomField::new(
@@ -1747,15 +1794,36 @@ impl Drop for DropOnLog {
 				&& mcp.method_name.is_some()
 			{
 				// Check mcp.method_name is set, so we don't count things like GET and DELETE
+				let outcome = mcp_outcome(&log, mcp);
+				let method = mcp.method_name.clone().map(|method| {
+					if mcp::is_known_client_method(&method) {
+						method
+					} else {
+						strng::literal!("_OTHER")
+					}
+				});
+				// Servers commonly report a tool they do not have as a tool error.
+				let unknown_tool = outcome == MCPOutcome::tool_error
+					&& mcp
+						.tool
+						.as_ref()
+						.and_then(|tool| tool.result.as_ref())
+						.and_then(|result| result["content"][0]["text"].as_str())
+						.is_some_and(|text| text.to_ascii_lowercase().contains("unknown tool"));
+				// Resource names are client supplied, so only admit ones the server handled.
+				let resource = log.metrics.label_limits.mcp_resource.limit(
+					mcp.metric_resource_name().map(strng::new),
+					matches!(outcome, MCPOutcome::success | MCPOutcome::tool_error) && !unknown_tool,
+				);
 				log
 					.metrics
 					.mcp_requests
 					.get_or_create(&MCPCall {
-						method: mcp.method_name.clone().map(RichStrng::from).into(),
-						outcome: mcp_outcome(&log, mcp),
+						method: method.into(),
+						outcome,
 						resource_type: mcp.resource_type().into(),
 						server: mcp.target_name().map(RichStrng::from).into(),
-						resource: mcp.metric_resource_name().map(RichStrng::from).into(),
+						resource: resource.into(),
 
 						route: route_identifier.clone(),
 						custom: custom_metric_fields.clone(),
@@ -1930,7 +1998,7 @@ impl Drop for DropOnLog {
 				),
 				("http.method", log.method.display()),
 				("http.host", log.host.display()),
-				("http.path", log.path.display()),
+				("http.path", log.path.untrusted()),
 				// TODO: incoming vs outgoing
 				("http.version", log.version.as_ref().map(debug)),
 				(
@@ -1941,16 +2009,19 @@ impl Drop for DropOnLog {
 				(
 					"tls.sni",
 					if log.host.is_none() {
-						log.tls_info.as_ref().and_then(|s| s.server_name.display())
+						log
+							.tls_info
+							.as_ref()
+							.and_then(|s| s.server_name.untrusted())
 					} else {
 						None
 					},
 				),
 				("trace.id", trace_id.display()),
 				("span.id", span_id.display()),
-				("jwt.sub", log.jwt_sub.display()),
+				("jwt.sub", log.jwt_sub.untrusted()),
 				("protocol", log.backend_protocol.as_ref().map(debug)),
-				("a2a.method", log.a2a_method.display()),
+				("a2a.method", log.a2a_method.untrusted()),
 				(
 					"a2a.response.outcome",
 					log.a2a_response.as_ref().map(|r| r.outcome.as_str().into()),
@@ -1969,7 +2040,7 @@ impl Drop for DropOnLog {
 						.a2a_response
 						.as_ref()
 						.and_then(|r| r.result_kind.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"a2a.task.state",
@@ -1977,7 +2048,7 @@ impl Drop for DropOnLog {
 						.a2a_response
 						.as_ref()
 						.and_then(|r| r.task_state.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"a2a.context.id",
@@ -1985,26 +2056,26 @@ impl Drop for DropOnLog {
 						.a2a_response
 						.as_ref()
 						.and_then(|r| r.context_id.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"mcp.method.name",
 					mcp
 						.as_ref()
 						.and_then(|m| m.method_name.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				("mcp.target", mcp_target.as_ref().map(display)),
 				("mcp.resource.type", mcp_resource_type.as_ref().map(display)),
-				("mcp.resource.uri", mcp_resource_uri.as_ref().map(display)),
-				("gen_ai.tool.name", mcp_tool_name.as_ref().map(display)),
-				("gen_ai.prompt.name", mcp_prompt_name.as_ref().map(display)),
+				("mcp.resource.uri", mcp_resource_uri.untrusted()),
+				("gen_ai.tool.name", mcp_tool_name.untrusted()),
+				("gen_ai.prompt.name", mcp_prompt_name.untrusted()),
 				(
 					"mcp.session.id",
 					mcp
 						.as_ref()
 						.and_then(|m| m.session_id.as_ref())
-						.map(display),
+						.map(untrusted),
 				),
 				(
 					"mcp.error.code",
@@ -2025,7 +2096,7 @@ impl Drop for DropOnLog {
 					log.inference_pool.display(),
 				),
 				(ateattr::ATE_ACTOR_NAME, log.ate_actor_name.display()),
-				(ateattr::ATE_ACTOR_UID, log.ate_actor_uid.display()),
+				(ateattr::ATE_ACTOR_UID, log.ate_actor_uid.untrusted()),
 				(ateattr::ATE_ATESPACE, log.ate_atespace.display()),
 				(ateattr::ATE_ROUTER_RESUME, log.ate_router_resume.display()),
 				(
@@ -2040,17 +2111,22 @@ impl Drop for DropOnLog {
 				),
 				(
 					"gen_ai.request.model",
-					log.llm_request.as_ref().map(|l| display(&l.request_model)),
+					log
+						.llm_request
+						.as_ref()
+						.map(|l| untrusted(&l.request_model)),
 				),
 				(
 					"gen_ai.response.model",
 					llm_response
 						.as_ref()
-						.and_then(|l| l.response_model.display()),
+						.and_then(|l| l.response_model.untrusted()),
 				),
 				(
 					"gen_ai.response.id",
-					llm_response.as_ref().and_then(|l| l.response_id.display()),
+					llm_response
+						.as_ref()
+						.and_then(|l| l.response_id.untrusted()),
 				),
 				(
 					"gen_ai.response.finish_reasons",
@@ -2059,10 +2135,7 @@ impl Drop for DropOnLog {
 						.and_then(|l| l.finish_reasons.as_ref())
 						.map(ValueBag::capture_serde1),
 				),
-				(
-					"agw.ai.original_model",
-					log.original_model.as_deref().map(Into::into),
-				),
+				("agw.ai.original_model", log.original_model.untrusted()),
 				("gen_ai.usage.input_tokens", input_tokens.map(Into::into)),
 				(
 					"gen_ai.usage.cache_creation.input_tokens",
@@ -2158,7 +2231,7 @@ impl Drop for DropOnLog {
 					log
 						.llm_request
 						.as_ref()
-						.and_then(|l| l.params.encoding_format.display()),
+						.and_then(|l| l.params.encoding_format.untrusted()),
 				),
 				(
 					"gen_ai.request.top_p",
@@ -3209,16 +3282,10 @@ mod tests {
 
 	fn metric_test_llm_request() -> llm::LLMRequest {
 		llm::LLMRequest {
-			input_tokens: None,
 			input_format: llm::InputFormat::Responses,
-			cache_convention: Default::default(),
 			request_model: "test-model".into(),
-			original_model: None,
 			provider: "test-provider".into(),
-			streaming: false,
-			params: Default::default(),
-			prompt: None,
-			provider_state: None,
+			..Default::default()
 		}
 	}
 
@@ -3356,19 +3423,14 @@ mod tests {
 
 	fn llm_context_with_content() -> LLMContext {
 		let request = llm::LLMRequest {
-			input_tokens: None,
 			input_format: llm::InputFormat::Responses,
-			cache_convention: Default::default(),
 			request_model: "test-model".into(),
-			original_model: None,
 			provider: "test-provider".into(),
-			streaming: false,
-			params: Default::default(),
 			prompt: Some(Arc::new(vec![llm::SimpleChatCompletionMessage {
 				role: "user".into(),
 				content: "hello".into(),
 			}])),
-			provider_state: None,
+			..Default::default()
 		};
 		let mut context = LLMContext::from(request);
 		context.completion = Some(vec!["world".to_string()]);
@@ -3803,6 +3865,10 @@ mod tests {
 			(InputFormat::GeminiCountTokens, "count_tokens"),
 			(InputFormat::Detect(None), "unknown"),
 			(InputFormat::Detect(Some(DetectedOperation::Chat)), "chat"),
+			(
+				InputFormat::Detect(Some(DetectedOperation::TextCompletion)),
+				"text_completion",
+			),
 		] {
 			for streaming in [false, true] {
 				for has_response in [false, true] {
@@ -4072,7 +4138,7 @@ mod tests {
 		let endpoint = Arc::new(crate::types::loadbalancer::EndpointInfo::new());
 		endpoints
 			.start_request("provider".into(), &provider)
-			.finish_request(false, Duration::ZERO, None, None);
+			.finish_request(false, Some(Duration::ZERO), None, None);
 		assert_eq!(provider.consecutive_failures(), 1);
 		let mut log = test_request_log();
 		log.delegated_provider_request_handle =
@@ -4114,6 +4180,31 @@ mod tests {
 		drop(DropOnLog::from(log));
 		assert_eq!(provider.consecutive_failures(), 0);
 		assert_eq!(endpoint.consecutive_failures(), 1);
+	}
+
+	#[test]
+	fn downstream_disconnect_does_not_affect_backend_health() {
+		let endpoints = crate::types::loadbalancer::EndpointSet::<()>::new_empty(1);
+		let info = Arc::new(crate::types::loadbalancer::EndpointInfo::new());
+
+		// The client went away while the upstream response was still being processed.
+		let (mut log, registry) = test_request_log_with_registry();
+		log.reason = Some(ProxyResponseReason::Upstream);
+		log.request_handle = Some(endpoints.start_request("ep".into(), &info));
+		drop(DropOnLog::from(log));
+		assert_eq!(info.consecutive_failures(), 0);
+		assert!(
+			encoded_metrics(&registry).contains("reason=\"DownstreamDisconnect\""),
+			"{}",
+			encoded_metrics(&registry)
+		);
+
+		let mut log = test_request_log();
+		log.status = Some(http::StatusCode::SERVICE_UNAVAILABLE);
+		log.reason = Some(ProxyResponseReason::Upstream);
+		log.request_handle = Some(endpoints.start_request("ep".into(), &info));
+		drop(DropOnLog::from(log));
+		assert_eq!(info.consecutive_failures(), 1);
 	}
 
 	#[test]
@@ -4263,16 +4354,11 @@ mod tests {
 	#[test]
 	fn llm_span_uses_cache_inclusive_input_tokens() {
 		let request = llm::LLMRequest {
-			input_tokens: None,
 			input_format: InputFormat::Messages,
 			cache_convention: llm::CacheTokenConvention::InputExcludesCache,
 			request_model: strng::literal!("claude"),
-			original_model: None,
 			provider: strng::literal!("anthropic"),
-			streaming: false,
-			params: llm::LLMRequestParams::default(),
-			prompt: None,
-			provider_state: None,
+			..Default::default()
 		};
 		let response = llm::LLMResponse {
 			input_tokens: Some(50),
@@ -4364,16 +4450,11 @@ mod tests {
 		.await
 		.unwrap();
 		let request = llm::LLMRequest {
-			input_tokens: None,
 			input_format: InputFormat::Completions,
 			cache_convention: llm::CacheTokenConvention::InputIncludesCache,
 			request_model: strng::literal!("my-model"),
-			original_model: None,
 			provider: strng::literal!("openai"),
-			streaming: false,
-			params: llm::LLMRequestParams::default(),
-			prompt: None,
-			provider_state: None,
+			..Default::default()
 		};
 		let response = llm::LLMResponse {
 			input_tokens: Some(1_000_000),
