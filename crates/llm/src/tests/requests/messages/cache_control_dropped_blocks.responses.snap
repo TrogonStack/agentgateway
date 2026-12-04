@@ -1,5 +1,6 @@
 ---
 source: crates/llm/src/golden_tests.rs
+assertion_line: 105
 description: src/tests/requests/messages/cache_control_dropped_blocks.json
 info:
   model: gpt-5.6
@@ -9,9 +10,8 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
         - type: text
@@ -20,9 +20,8 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
     - role: user
@@ -89,8 +88,8 @@ info:
         "role": "user",
         "content": [
           {
-            "type": "input_text",
-            "text": "omitted",
+            "type": "input_file",
+            "file_url": "https://example.com/omitted.pdf",
             "prompt_cache_breakpoint": {
               "mode": "explicit"
             }

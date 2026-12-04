@@ -23,6 +23,15 @@ info:
         "role": "user",
         "content": [
           {
+            "document": {
+              "format": "txt",
+              "name": "document",
+              "source": {
+                "bytes": "QSBjdXN0b20tY29udGVudCBkb2N1bWVudC4="
+              }
+            }
+          },
+          {
             "text": "Summarize the document."
           }
         ]

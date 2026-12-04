@@ -92,6 +92,15 @@ info:
             }
           },
           {
+            "document": {
+              "format": "txt",
+              "name": "document [2]",
+              "source": {
+                "bytes": "UGF5bWVudCBpcyBkdWUgaW4gMzAgZGF5cy4="
+              }
+            }
+          },
+          {
             "text": "Compare these documents, then fetch report r-1."
           }
         ]
