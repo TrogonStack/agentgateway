@@ -182,8 +182,9 @@ pub enum RouteType {
 	SystemOne,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize)]
 pub enum InputFormat {
+	#[default]
 	Completions,
 	Messages,
 	Responses,
@@ -235,6 +236,7 @@ impl InputFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum DetectedOperation {
 	Chat,
+	TextCompletion,
 	GenerateContent,
 	Embeddings,
 	CountTokens,
@@ -269,7 +271,7 @@ impl ChatFormat {
 	}
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct LLMRequest {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub input_tokens: Option<u64>,
@@ -287,6 +289,10 @@ pub struct LLMRequest {
 	pub prompt: Option<Arc<Vec<SimpleChatCompletionMessage>>>,
 	#[serde(skip)]
 	pub provider_state: Option<ProviderState>,
+	/// A native Gemini `:streamGenerateContent` without `?alt=sse`: the client expects the stream as
+	/// a JSON array rather than SSE.
+	#[serde(skip)]
+	pub gemini_json_stream: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -299,6 +305,7 @@ pub enum ProviderState {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
 	VertexGemini,
+	VertexBatchEmbedContents,
 	SystemOneDecisions(Arc<conversion::systemone::from_decisions::State>),
 	DecisionsSystemOne(Arc<conversion::systemone::from_systemone::State>),
 	GeminiSystemOne(Arc<conversion::gemini::from_systemone::State>),

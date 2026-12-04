@@ -27,6 +27,8 @@ use crate::config_store::{
 use crate::llm::catalog::ModelCatalog;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
 
+mod runtime_endpoints;
+
 const BASE_COSTS_FILE: &str = "base-costs.json";
 const CONFIG_SCHEMA_HEADER: &str =
 	"# yaml-language-server: $schema=https://agentgateway.dev/schema/config\n";
@@ -218,7 +220,21 @@ struct RuntimeInfo {
 	user: Option<RuntimeUser>,
 	build: RuntimeBuildInfo,
 	ui: RuntimeUiInfo,
+	/// Absent when there is no local config or it cannot be read.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	config: Option<RuntimeConfigInfo>,
 	config_reload: RuntimeConfigReloadInfo,
+}
+
+/// Which sections the effective config sets.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeConfigInfo {
+	llm: bool,
+	mcp: bool,
+	traffic: bool,
+	binds: bool,
+	endpoints: runtime_endpoints::RuntimeEndpoints,
 }
 
 /// Standalone config reload outcome, mirroring the `config_synchronized` metric.
@@ -402,6 +418,20 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 			can_logout: session.is_some_and(|session| session.can_logout),
 		}
 	});
+	let config = effective_config(&app).await.ok().map(|config| {
+		let set = |key: &str| config.get(key).is_some_and(|value| !value.is_null());
+		let binds = config
+			.get("binds")
+			.and_then(Value::as_array)
+			.is_some_and(|binds| !binds.is_empty());
+		RuntimeConfigInfo {
+			llm: set("llm"),
+			mcp: set("mcp"),
+			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
+			binds,
+			endpoints: runtime_endpoints::endpoints(&config),
+		}
+	});
 	let build = BuildInfo::new();
 	(
 		[("cache-control", "no-store")],
@@ -422,6 +452,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 				},
 				config_store_mode: app.state.storage.mode,
 			},
+			config,
 			config_reload: {
 				let last_error = app.state.config_reload_status.last_error();
 				RuntimeConfigReloadInfo {
@@ -539,6 +570,10 @@ async fn get_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse
 }
 
 async fn get_effective_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse> {
+	effective_config(&app).await.map(Json)
+}
+
+async fn effective_config(app: &App) -> Result<Value, ErrorResponse> {
 	let base = app.cfg()?.read_to_string().await?;
 	let config = if app.state.storage.mode == ConfigStoreMode::Hybrid {
 		let resources = app
@@ -550,8 +585,7 @@ async fn get_effective_config(State(app): State<App>) -> Result<Json<Value>, Err
 	} else {
 		base
 	};
-	let value = yaml::from_str(&config).map_err(ErrorResponse::Anyhow)?;
-	Ok(Json(value))
+	yaml::from_str(&config).map_err(ErrorResponse::Anyhow)
 }
 
 async fn write_config(
@@ -706,13 +740,22 @@ async fn upsert_config_resources_by_kind(
 	State(app): State<App>,
 	Extension(auth): Extension<AuthorizationContext>,
 	Path(kind): Path<String>,
-	Json(request): Json<ConfigResourceUpsertRequest>,
+	Json(mut request): Json<ConfigResourceUpsertRequest>,
 ) -> Result<Json<UiConfigResourcesResponse>, ErrorResponse> {
 	app.ensure_writable()?;
 	let kind = parse_api_kind(&kind)?;
-	upsert_config_resources(&app, &auth, kind, request, None)
-		.await
-		.map(Json)
+	let generated = if kind == ConfigResourceKind::LlmApiKey {
+		crate::config_store::generate_api_keys(&mut request).map_err(resource_api_error)?
+	} else {
+		Vec::new()
+	};
+	let mut response = upsert_config_resources(&app, &auth, kind, request, None).await?;
+	for (resource, key) in response.resources.iter_mut().zip(generated) {
+		if let Some(key) = key {
+			resource.value["key"] = key.into();
+		}
+	}
+	Ok(Json(response))
 }
 
 async fn upsert_config_resources(
@@ -816,9 +859,18 @@ async fn update_config_resource(
 		auth.authorize_write(&mut prepared, &id, old.map(|old| &old.value))?;
 
 		if old.is_none() && !is_policy {
-			return Err(resource_api_error(ConfigResourceError::Conflict(format!(
-				"file-owned config resource cannot be updated in hybrid mode: {kind}/{id}"
-			))));
+			let file_config = read_file_config(&app).await?;
+			return Err(resource_api_error(
+				if crate::config_store::file_config_resource(&file_config, kind, &id).is_some() {
+					ConfigResourceError::Conflict(format!(
+						"file-owned config resource cannot be updated in hybrid mode: {kind}/{id}"
+					))
+				} else {
+					ConfigResourceError::NotFound(format!(
+						"config resource not found: {kind}/{id}; create it with PUT /api/config/resources/{kind}"
+					))
+				},
+			));
 		}
 		let renamed = prepared.id != id;
 		let candidate = if renamed {
