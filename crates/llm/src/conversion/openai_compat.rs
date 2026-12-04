@@ -101,12 +101,15 @@ pub mod from_responses {
 								)
 							},
 						};
-						messages.push(completions::RequestMessage::Assistant(
-							completions::RequestAssistantMessage {
-								content: Some(content),
-								..Default::default()
-							},
-						));
+						let is_empty = match &content {
+							completions::RequestAssistantMessageContent::Text(text) => text.is_empty(),
+							completions::RequestAssistantMessageContent::Array(parts) => parts.is_empty(),
+						};
+						// Null or empty content is only valid on an assistant message with tool calls.
+						if is_empty {
+							continue;
+						}
+						push_assistant_content(&mut messages, content);
 					},
 					ResponsesRole::System | ResponsesRole::Developer => {
 						let content = match msg.content {
@@ -206,16 +209,13 @@ pub mod from_responses {
 								.collect::<Vec<_>>()
 								.join("\n");
 
-							messages.push(completions::RequestMessage::Assistant(
-								completions::RequestAssistantMessage {
-									content: if text.is_empty() {
-										None
-									} else {
-										Some(completions::RequestAssistantMessageContent::Text(text))
-									},
-									..Default::default()
-								},
-							));
+							if text.is_empty() {
+								continue;
+							}
+							push_assistant_content(
+								&mut messages,
+								completions::RequestAssistantMessageContent::Text(text),
+							);
 						},
 					},
 					Item::FunctionCall(call) => {
@@ -433,6 +433,27 @@ pub mod from_responses {
 		})
 	}
 
+	/// A streamed reply can put its tool call ahead of its text, and the tool result must follow
+	/// one assistant message, so text goes onto a preceding call that has none.
+	fn push_assistant_content(
+		messages: &mut Vec<completions::RequestMessage>,
+		content: completions::RequestAssistantMessageContent,
+	) {
+		if let Some(completions::RequestMessage::Assistant(message)) = messages.last_mut()
+			&& message.tool_calls.is_some()
+			&& message.content.is_none()
+		{
+			message.content = Some(content);
+			return;
+		}
+		messages.push(completions::RequestMessage::Assistant(
+			completions::RequestAssistantMessage {
+				content: Some(content),
+				..Default::default()
+			},
+		));
+	}
+
 	fn translate_user_content(
 		content: Vec<responses::InputContent>,
 	) -> Result<completions::RequestUserMessageContent, AIError> {
@@ -572,7 +593,7 @@ pub mod to_responses {
 					status: Some(responses::OutputStatus::Completed),
 				}));
 			}
-			if let Some(content) = &choice.message.content {
+			if let Some(content) = choice.message.content.as_ref().filter(|c| !c.is_empty()) {
 				text_parts.push(responses::OutputMessageContent::OutputText(
 					responses::OutputTextContent {
 						annotations: vec![],
@@ -893,14 +914,6 @@ pub mod to_responses {
 							}
 
 							if let Some(tcs) = &choice.delta.tool_calls {
-								// The message keeps its place ahead of the tool calls.
-								open_message(
-									&mut events,
-									&mut sequence_number,
-									&mut message_output_index,
-									&mut next_output_index,
-									&message_item_id,
-								);
 								for tc in tcs {
 									let tool_index = tc.index;
 									if let Some(logged_tool_calls) = logged_tool_calls.as_mut() {
@@ -1164,22 +1177,26 @@ pub mod to_responses {
 			output.push((output_index, item));
 		}
 
-		let message_output_index = open_message(
-			events,
-			sequence_number,
-			message_output_index,
-			next_output_index,
-			message_item_id,
-		);
+		// A reply that only calls tools has no message item to replay, and an empty one would
+		// come back as an assistant message without content or tool calls.
+		let message_output_index =
+			(message_output_index.is_some() || tool_calls.is_empty()).then(|| {
+				open_message(
+					events,
+					sequence_number,
+					message_output_index,
+					next_output_index,
+					message_item_id,
+				)
+			});
 
 		// Clients record items as their `output_item.done` arrives, so finish them in output
 		// order: a tool call the model made after writing text must not finish before that text.
 		let mut sorted_tools: Vec<_> = tool_calls.drain().collect();
 		sorted_tools.sort_by_key(|(_, (_, _, _, output_index))| *output_index);
-		let tools_after_message = sorted_tools.split_off(
-			sorted_tools
-				.partition_point(|(_, (_, _, _, output_index))| *output_index < message_output_index),
-		);
+		let tools_after_message = sorted_tools.split_off(sorted_tools.partition_point(
+			|(_, (_, _, _, output_index))| message_output_index.is_none_or(|m| *output_index < m),
+		));
 
 		let finish_tool_call =
 			|events: &mut Vec<(&'static str, ResponseStreamEvent)>,
@@ -1226,59 +1243,61 @@ pub mod to_responses {
 			finish_tool_call(events, sequence_number, &mut output, tool);
 		}
 
-		let mut content = Vec::new();
-		if *sent_content_part {
-			*sequence_number += 1;
-			events.push((
-				"event",
-				ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
-					sequence_number: *sequence_number,
-					item_id: message_item_id.to_string(),
-					output_index: message_output_index,
-					content_index: 0,
-					text: text.to_string(),
-					logprobs: None,
-				}),
-			));
-			*sequence_number += 1;
-			events.push((
-				"event",
-				ResponseStreamEvent::ResponseContentPartDone(ResponseContentPartDoneEvent {
-					sequence_number: *sequence_number,
-					item_id: message_item_id.to_string(),
-					output_index: message_output_index,
-					content_index: 0,
-					part: OutputContent::OutputText(OutputTextContent {
-						annotations: Vec::new(),
-						logprobs: None,
+		if let Some(message_output_index) = message_output_index {
+			let mut content = Vec::new();
+			if *sent_content_part {
+				*sequence_number += 1;
+				events.push((
+					"event",
+					ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
+						sequence_number: *sequence_number,
+						item_id: message_item_id.to_string(),
+						output_index: message_output_index,
+						content_index: 0,
 						text: text.to_string(),
+						logprobs: None,
 					}),
+				));
+				*sequence_number += 1;
+				events.push((
+					"event",
+					ResponseStreamEvent::ResponseContentPartDone(ResponseContentPartDoneEvent {
+						sequence_number: *sequence_number,
+						item_id: message_item_id.to_string(),
+						output_index: message_output_index,
+						content_index: 0,
+						part: OutputContent::OutputText(OutputTextContent {
+							annotations: Vec::new(),
+							logprobs: None,
+							text: text.to_string(),
+						}),
+					}),
+				));
+				content.push(OutputMessageContent::OutputText(OutputTextContent {
+					annotations: Vec::new(),
+					logprobs: None,
+					text: text.to_string(),
+				}));
+			}
+
+			let message = OutputItem::Message(OutputMessage {
+				content,
+				id: message_item_id.to_string(),
+				role: AssistantRole::Assistant,
+				phase: None,
+				status: OutputStatus::Completed,
+			});
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
+					sequence_number: *sequence_number,
+					output_index: message_output_index,
+					item: message.clone(),
 				}),
 			));
-			content.push(OutputMessageContent::OutputText(OutputTextContent {
-				annotations: Vec::new(),
-				logprobs: None,
-				text: text.to_string(),
-			}));
+			output.push((message_output_index, message));
 		}
-
-		let message = OutputItem::Message(OutputMessage {
-			content,
-			id: message_item_id.to_string(),
-			role: AssistantRole::Assistant,
-			phase: None,
-			status: OutputStatus::Completed,
-		});
-		*sequence_number += 1;
-		events.push((
-			"event",
-			ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
-				sequence_number: *sequence_number,
-				output_index: message_output_index,
-				item: message.clone(),
-			}),
-		));
-		output.push((message_output_index, message));
 
 		for (_, tool) in tools_after_message {
 			finish_tool_call(events, sequence_number, &mut output, tool);
