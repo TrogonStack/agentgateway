@@ -9,14 +9,15 @@ use tracing::{debug, warn};
 use url::form_urlencoded;
 
 use super::{
-	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientAuthMethod, OAuthGrantType,
-	OAuthTokenExchangeAuth, OAuthTokenType, sign_client_assertion,
+	ChainedExchange, ExchangeRequest, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthGrantType,
+	OAuthTokenExchangeAuth, OAuthTokenType,
 };
+use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
-	CLIENT_ASSERTION_TYPE_JWT_BEARER, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
-	encode_client_secret_basic, format_token_endpoint_error_body,
+	GRANT_TYPE_CLIENT_CREDENTIALS, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE,
+	format_token_endpoint_error_body,
 };
 use crate::http::{self, Body};
 use crate::json;
@@ -33,12 +34,12 @@ pub(super) struct TokenEndpointResponse {
 	pub(super) expires_in: Option<u64>,
 }
 
-/// Classifies token failures by the party responsible for correcting them.
 #[derive(Debug, thiserror::Error)]
-pub(in crate::http::auth) enum FetchError {
-	#[error("{source}")]
-	Client {
+pub(crate) enum FetchError {
+	#[error("token endpoint returned status {status}")]
+	Response {
 		status: ::http::StatusCode,
+		oauth_error: Option<String>,
 		#[source]
 		source: anyhow::Error,
 	},
@@ -49,11 +50,24 @@ pub(in crate::http::auth) enum FetchError {
 impl FetchError {
 	pub(in crate::http::auth) fn into_proxy_error(self) -> ProxyError {
 		match self {
-			FetchError::Client { status, source } => {
-				// The authorization server rejected the request/subject token; surface
-				// as a client error (4xx), not a gateway fault
+			FetchError::Response { status, source, .. }
+				if status.is_client_error()
+					&& !matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) =>
+			{
 				debug!(%status, error = %source, "oauth token exchange rejected by authorization server");
 				ProxyError::InvalidRequest
+			},
+			FetchError::Response { status, source, .. } => {
+				ProxyError::BackendAuthenticationFailed(token_endpoint_backend_error(status, source))
+			},
+			FetchError::Backend(error) => ProxyError::BackendAuthenticationFailed(error),
+		}
+	}
+
+	pub(in crate::http::auth) fn into_client_credentials_proxy_error(self) -> ProxyError {
+		match self {
+			FetchError::Response { status, source, .. } => {
+				ProxyError::BackendAuthenticationFailed(token_endpoint_backend_error(status, source))
 			},
 			FetchError::Backend(error) => ProxyError::BackendAuthenticationFailed(error),
 		}
@@ -61,15 +75,31 @@ impl FetchError {
 
 	pub(super) fn chained_exchange(self) -> Self {
 		match self {
-			FetchError::Client { status, source } => {
+			FetchError::Response { status, source, .. }
+				if status.is_client_error()
+					&& !matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) =>
+			{
 				debug!(%status, error = %source, "chained oauth token exchange rejected by authorization server");
 				BackendAuthError::credential_provider(anyhow!(
 					"chained token exchange returned status {status}"
 				))
 				.into()
 			},
+			FetchError::Response { status, source, .. } => {
+				token_endpoint_backend_error(status, source).into()
+			},
 			err => err,
 		}
+	}
+}
+
+fn token_endpoint_backend_error(status: StatusCode, source: anyhow::Error) -> BackendAuthError {
+	if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+		debug!(%status, error = %source, "oauth token endpoint rejected gateway credentials");
+		BackendAuthError::local(anyhow!("token endpoint returned status {status}"))
+	} else {
+		warn!(%status, error = %source, "oauth token endpoint returned non-success status");
+		BackendAuthError::credential_provider(anyhow!("token endpoint returned status {status}"))
 	}
 }
 
@@ -89,6 +119,7 @@ impl TokenResponse {
 	fn into_token(
 		self,
 		expected_issued_token_type: Option<OAuthTokenType>,
+		require_token_type: bool,
 	) -> Result<TokenEndpointResponse, FetchError> {
 		if expected_issued_token_type == Some(OAuthTokenType::IdJag) {
 			let issued = self.issued_token_type.as_deref().ok_or_else(|| {
@@ -122,24 +153,24 @@ impl TokenResponse {
 				);
 			}
 		} else {
-			// Only bearer-style tokens are forwarded
-			let Some(token_type) = self.token_type.as_deref() else {
-				return Err(
-					BackendAuthError::credential_provider(anyhow!(
-						"token exchange response missing token_type"
-					))
-					.into(),
-				);
-			};
-			if !token_type.eq_ignore_ascii_case("Bearer") {
-				return Err(
-					BackendAuthError::credential_provider(anyhow!(
-						"token exchange returned unsupported token_type: {token_type}",
-					))
-					.into(),
-				);
+			if require_token_type || self.token_type.is_some() {
+				let Some(token_type) = self.token_type.as_deref() else {
+					return Err(
+						BackendAuthError::credential_provider(anyhow!(
+							"token endpoint response missing token_type"
+						))
+						.into(),
+					);
+				};
+				if !token_type.eq_ignore_ascii_case("Bearer") {
+					return Err(
+						BackendAuthError::credential_provider(anyhow!(
+							"token endpoint returned unsupported token_type: {token_type}",
+						))
+						.into(),
+					);
+				}
 			}
-
 			if let (Some(expected), Some(issued)) = (expected_issued_token_type, &self.issued_token_type)
 			{
 				let issued = OAuthTokenType::from_urn(issued).ok_or_else(|| {
@@ -164,7 +195,7 @@ impl TokenResponse {
 		if self.access_token.expose_secret().is_empty() {
 			return Err(
 				BackendAuthError::credential_provider(anyhow!(
-					"token exchange response contained an empty access_token"
+					"token endpoint response contained an empty access_token"
 				))
 				.into(),
 			);
@@ -177,67 +208,154 @@ impl TokenResponse {
 	}
 }
 
+enum RequestGrantType {
+	TokenExchange,
+	JwtBearer,
+	ClientCredentials,
+}
+
+impl From<OAuthGrantType> for RequestGrantType {
+	fn from(grant_type: OAuthGrantType) -> Self {
+		match grant_type {
+			OAuthGrantType::TokenExchange => Self::TokenExchange,
+			OAuthGrantType::JwtBearer => Self::JwtBearer,
+		}
+	}
+}
+
 pub(super) struct TokenRequestSpec<'a> {
-	target: &'a SimpleBackendReference,
-	policies: &'a [BackendTrafficPolicy],
-	path: &'a str,
-	grant_type: OAuthGrantType,
+	uri: &'a str,
+	grant_type: RequestGrantType,
 	client_auth: Option<&'a OAuthClientAuth>,
 	audiences: &'a [String],
 	scopes: &'a [String],
 	resources: &'a [String],
 	requested_token_type: Option<OAuthTokenType>,
 	expected_issued_token_type: Option<OAuthTokenType>,
+	require_token_type: bool,
 }
 
-impl<'a> From<&'a OAuthTokenExchangeAuth> for TokenRequestSpec<'a> {
+pub(super) struct ConfiguredTokenEndpoint<'a> {
+	target: &'a SimpleBackendReference,
+	policies: &'a [BackendTrafficPolicy],
+	request: TokenRequestSpec<'a>,
+}
+
+impl<'a> From<&'a OAuthTokenExchangeAuth> for ConfiguredTokenEndpoint<'a> {
 	fn from(auth: &'a OAuthTokenExchangeAuth) -> Self {
 		Self {
 			target: auth.target.target.target.as_ref(),
 			policies: &auth.target.target.policies,
-			path: auth
-				.target
-				.path
-				.as_ref()
-				.map_or(auth.path.as_str(), |path| path.as_str()),
-			grant_type: auth.grant_type,
-			client_auth: auth.client_auth.as_ref(),
-			audiences: &auth.audiences,
-			scopes: &auth.scopes,
-			resources: &auth.resources,
-			requested_token_type: auth.requested_token_type_param(),
-			expected_issued_token_type: auth.expected_issued_token_type(),
+			request: TokenRequestSpec {
+				uri: auth.target.path.as_ref().map_or_else(
+					|| {
+						if auth.path.is_empty() {
+							"/"
+						} else {
+							&auth.path
+						}
+					},
+					|path| path.as_str(),
+				),
+				grant_type: auth.grant_type.into(),
+				client_auth: auth.client_auth.as_ref(),
+				audiences: &auth.audiences,
+				scopes: &auth.scopes,
+				resources: &auth.resources,
+				requested_token_type: auth.requested_token_type_param(),
+				expected_issued_token_type: auth.expected_issued_token_type(),
+				require_token_type: true,
+			},
 		}
 	}
 }
 
-impl<'a> From<&'a ChainedExchange> for TokenRequestSpec<'a> {
+impl<'a> From<&'a ChainedExchange> for ConfiguredTokenEndpoint<'a> {
 	fn from(auth: &'a ChainedExchange) -> Self {
 		Self {
 			target: auth.target.target.target.as_ref(),
 			policies: &auth.target.target.policies,
-			path: auth
-				.target
-				.path
-				.as_ref()
-				.map_or(auth.path.as_str(), |path| path.as_str()),
-			grant_type: OAuthGrantType::JwtBearer,
-			client_auth: auth.client_auth.as_ref(),
-			audiences: &auth.audiences,
-			scopes: &auth.scopes,
-			resources: &auth.resources,
-			requested_token_type: None,
-			expected_issued_token_type: None,
+			request: TokenRequestSpec {
+				uri: auth.target.path.as_ref().map_or_else(
+					|| {
+						if auth.path.is_empty() {
+							"/"
+						} else {
+							&auth.path
+						}
+					},
+					|path| path.as_str(),
+				),
+				grant_type: RequestGrantType::JwtBearer,
+				client_auth: auth.client_auth.as_ref(),
+				audiences: &auth.audiences,
+				scopes: &auth.scopes,
+				resources: &auth.resources,
+				requested_token_type: None,
+				expected_issued_token_type: None,
+				require_token_type: true,
+			},
 		}
 	}
 }
 
-pub(super) async fn request_token(
+impl<'a> From<&'a OAuthClientCredentialsAuth> for ConfiguredTokenEndpoint<'a> {
+	fn from(auth: &'a OAuthClientCredentialsAuth) -> Self {
+		Self {
+			target: auth.target.target.target.as_ref(),
+			policies: &auth.target.target.policies,
+			request: TokenRequestSpec {
+				uri: auth.target.path.as_ref().map_or_else(
+					|| {
+						if auth.path.is_empty() {
+							"/"
+						} else {
+							&auth.path
+						}
+					},
+					|path| path.as_str(),
+				),
+				grant_type: RequestGrantType::ClientCredentials,
+				client_auth: Some(&auth.client_auth),
+				audiences: &auth.audiences,
+				scopes: &auth.scopes,
+				resources: &auth.resources,
+				requested_token_type: None,
+				expected_issued_token_type: None,
+				require_token_type: true,
+			},
+		}
+	}
+}
+
+impl<'a> TokenRequestSpec<'a> {
+	pub(super) fn at_uri(
+		uri: &'a str,
+		audiences: &'a [String],
+		scopes: &'a [String],
+		resources: &'a [String],
+		requested_token_type: Option<OAuthTokenType>,
+	) -> Self {
+		Self {
+			uri,
+			grant_type: RequestGrantType::TokenExchange,
+			client_auth: None,
+			audiences,
+			scopes,
+			resources,
+			expected_issued_token_type: requested_token_type.clone(),
+			requested_token_type,
+			require_token_type: false,
+		}
+	}
+}
+
+pub(super) async fn request_token_via_backend(
 	client: &PolicyClient,
-	spec: &TokenRequestSpec<'_>,
+	spec: &ConfiguredTokenEndpoint<'_>,
 	req: &ExchangeRequest,
 ) -> Result<TokenEndpointResponse, FetchError> {
-	let mut req = build_token_request(spec, req)?;
+	let mut req = build_token_request(&spec.request, req)?;
 	// Default timeout, overridable by backend request-timeout policy
 	req
 		.extensions_mut()
@@ -248,23 +366,56 @@ pub(super) async fn request_token(
 		.call_reference_with_policies(req, spec.target, spec.policies)
 		.await
 		.map_err(classify_token_endpoint_call_error)?;
+	decode_token_response(resp, &spec.request).await
+}
 
-	let status = resp.status();
+pub(super) async fn request_token_at_uri(
+	client: &PolicyClient,
+	spec: &TokenRequestSpec<'_>,
+	req: &ExchangeRequest,
+	timeout: Duration,
+	response_limit: usize,
+) -> Result<TokenEndpointResponse, FetchError> {
+	let mut req = build_token_request(spec, req)?;
+	req.extensions_mut().insert(BackendRequestTimeout(timeout));
+	req.extensions_mut().insert(DynamicBackendAddressValidation);
+	let resp = client
+		.simple_call(req)
+		.await
+		.map_err(classify_token_endpoint_call_error)?;
+	decode_token_response_with_limit(resp, spec, response_limit).await
+}
+
+async fn decode_token_response(
+	resp: ::http::Response<Body>,
+	spec: &TokenRequestSpec<'_>,
+) -> Result<TokenEndpointResponse, FetchError> {
 	let limit = http::response_buffer_limit(&resp);
+	decode_token_response_with_limit(resp, spec, limit).await
+}
+
+async fn decode_token_response_with_limit(
+	resp: ::http::Response<Body>,
+	spec: &TokenRequestSpec<'_>,
+	limit: usize,
+) -> Result<TokenEndpointResponse, FetchError> {
+	let status = resp.status();
 	if !status.is_success() {
 		let body = http::read_body_with_limit(resp.into_body(), limit)
 			.await
 			.unwrap_or_default();
-		let body = format_token_endpoint_error_body(&body, 256);
-		return Err(classify_token_endpoint_error(status, body));
+		return Err(classify_token_endpoint_error(status, &body));
 	}
 
 	json::from_body_with_limit::<TokenResponse>(resp.into_body(), limit)
 		.await
 		.map_err(|e| {
-			BackendAuthError::credential_provider(anyhow!("token exchange response decode failed: {e}"))
+			BackendAuthError::credential_provider(anyhow!("token endpoint response decode failed: {e}"))
 		})?
-		.into_token(spec.expected_issued_token_type.clone())
+		.into_token(
+			spec.expected_issued_token_type.clone(),
+			spec.require_token_type,
+		)
 }
 
 fn classify_token_endpoint_call_error(error: ProxyError) -> FetchError {
@@ -275,11 +426,12 @@ fn classify_token_endpoint_call_error(error: ProxyError) -> FetchError {
 		ProxyError::BackendDoesNotExist
 			| ProxyError::ServiceNotFound
 			| ProxyError::InvalidBackendType
+			| ProxyError::DynamicBackendAddressDenied
 			| ProxyError::Processing(_)
 			| ProxyError::ProcessingString(_)
 			| ProxyError::BackendAuthenticationFailed(BackendAuthError::Local(_))
 	);
-	let detail = format!("token exchange request failed: {error}");
+	let detail = format!("token endpoint request failed: {error}");
 	let source = anyhow::Error::new(error).context(detail);
 	if is_local_configuration_error {
 		BackendAuthError::local(source).into()
@@ -288,26 +440,20 @@ fn classify_token_endpoint_call_error(error: ProxyError) -> FetchError {
 	}
 }
 
-fn classify_token_endpoint_error(status: StatusCode, body: String) -> FetchError {
-	let detailed = anyhow!("token exchange returned status {status}: {body}");
-	// 401/403 usually mean gateway client auth or token-endpoint policy failed.
-	if status.is_client_error() && !matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
-	{
-		FetchError::Client {
-			status,
-			source: detailed,
-		}
-	} else if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-		debug!(%status, error = %detailed, "oauth token exchange rejected gateway credentials");
-		BackendAuthError::local(anyhow!("token exchange returned status {status}")).into()
-	} else {
-		// Only authorization server failures warrant a warning.
-		if status.is_server_error() {
-			warn!(%status, error = %detailed, "oauth token exchange returned non-success status");
-		} else {
-			debug!(%status, error = %detailed, "oauth token exchange returned non-success status");
-		}
-		BackendAuthError::credential_provider(anyhow!("token exchange returned status {status}")).into()
+fn classify_token_endpoint_error(status: StatusCode, body: &[u8]) -> FetchError {
+	#[derive(Deserialize)]
+	struct OAuthError {
+		error: Option<String>,
+	}
+	let oauth_error = serde_json::from_slice::<OAuthError>(body)
+		.ok()
+		.and_then(|error| error.error);
+	let body = format_token_endpoint_error_body(body, 256);
+	let detailed = anyhow!("token endpoint returned status {status}: {body}");
+	FetchError::Response {
+		status,
+		oauth_error,
+		source: detailed,
 	}
 }
 
@@ -319,7 +465,7 @@ fn build_token_request(
 
 	let builder = ::http::Request::builder()
 		.method(::http::Method::POST)
-		.uri(if spec.path.is_empty() { "/" } else { spec.path })
+		.uri(spec.uri)
 		.header(CONTENT_TYPE, "application/x-www-form-urlencoded")
 		.header(ACCEPT, "application/json");
 
@@ -348,7 +494,7 @@ fn build_token_request_form(
 	let mut ser = form_urlencoded::Serializer::new(String::new());
 	let subject_token = req.subject_token.expose_secret();
 	match spec.grant_type {
-		OAuthGrantType::TokenExchange => {
+		RequestGrantType::TokenExchange => {
 			// RFC 8693 sends the incoming credential as subject_token
 			ser
 				.append_pair("grant_type", GRANT_TYPE_TOKEN_EXCHANGE)
@@ -363,11 +509,14 @@ fn build_token_request_form(
 				ser.append_pair("requested_token_type", rtt.as_str());
 			}
 		},
-		OAuthGrantType::JwtBearer => {
+		RequestGrantType::JwtBearer => {
 			// RFC 7523 sends the incoming credential as assertion
 			ser
 				.append_pair("grant_type", GRANT_TYPE_JWT_BEARER)
 				.append_pair("assertion", subject_token);
+		},
+		RequestGrantType::ClientCredentials => {
+			ser.append_pair("grant_type", GRANT_TYPE_CLIENT_CREDENTIALS);
 		},
 	}
 	for audience in spec.audiences {
@@ -383,29 +532,13 @@ fn build_token_request_form(
 		ser.append_pair(key, value);
 	}
 	if let Some(client_auth) = spec.client_auth {
-		match &client_auth.method {
-			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
-				// Basic auth stays in the header, not the form body
-				basic_auth = Some(encode_client_secret_basic(
-					&client_auth.client_id,
-					client_secret,
-				));
-			},
-			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
-				ser.append_pair("client_id", &client_auth.client_id);
-				if let Some(secret) = client_secret {
-					ser.append_pair("client_secret", secret.expose_secret());
-				}
-			},
-			OAuthClientAuthMethod::PrivateKeyJwt(private_key) => {
-				let assertion = sign_client_assertion(&client_auth.client_id, private_key)
-					.map_err(BackendAuthError::local)?;
-				// client_id is OPTIONAL per RFC 7521, but many providers require it
-				// alongside the assertion; include it for interop.
-				ser.append_pair("client_id", &client_auth.client_id);
-				ser.append_pair("client_assertion_type", CLIENT_ASSERTION_TYPE_JWT_BEARER);
-				ser.append_pair("client_assertion", &assertion);
-			},
+		let credentials = client_auth
+			.token_endpoint_credentials()
+			.map_err(BackendAuthError::local)?;
+		// Basic auth stays in the header, not the form body
+		basic_auth = credentials.basic_auth;
+		for (key, value) in &credentials.form {
+			ser.append_pair(key, value);
 		}
 	}
 

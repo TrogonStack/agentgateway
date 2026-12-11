@@ -241,11 +241,12 @@ func (s *setup) Start(ctx context.Context) error {
 
 	policySelector := policyselection.NewSelector(agwCollections.AgentgatewayPolicies, agwCollections.BackendTLSPolicies)
 	resolver := remotehttp.NewResolver(remotehttp.Inputs{
-		ConfigMaps:     agwCollections.ConfigMaps,
-		Secrets:        agwCollections.Secrets,
-		Services:       agwCollections.Services,
-		Backends:       agwCollections.Backends,
-		PolicySelector: policySelector,
+		ConfigMaps:          agwCollections.ConfigMaps,
+		ClusterTrustBundles: agwCollections.ClusterTrustBundles,
+		Secrets:             agwCollections.Secrets,
+		Services:            agwCollections.Services,
+		Backends:            agwCollections.Backends,
+		PolicySelector:      policySelector,
 	})
 	persistedJWKS := s.PersistedJWKS
 	if persistedJWKS == nil {
@@ -262,6 +263,7 @@ func (s *setup) Start(ctx context.Context) error {
 	jwksCollections := jwks.NewCollections(jwks.CollectionInputs{
 		AgentgatewayPolicies: agwCollections.AgentgatewayPolicies,
 		Backends:             agwCollections.Backends,
+		Persisted:            persistedJWKS,
 		Resolver:             jwksResolver,
 		KrtOpts:              agwCollections.KrtOpts,
 	})

@@ -177,6 +177,26 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			});
 		}
 	}
+	endpoints.push(ServingEndpoint {
+		matcher: EndpointMatch::Regex(
+			regex::Regex::new(r"^/(?P<version>v[0-9]+(?:(?:alpha|beta)[0-9]*)?)/interactions$")
+				.expect("valid Gemini interactions route regex"),
+		),
+		route_type: Some(Detect),
+		operation: Some(Op::Chat),
+		template: "/${version}/interactions",
+	});
+	endpoints.push(ServingEndpoint {
+		matcher: EndpointMatch::Regex(
+			regex::Regex::new(
+				r"^/(?P<version>v(?:[0-9]+|[0-9]+(?:alpha|beta)[0-9]*))/projects/[^/]+/locations/[^/]+/interactions$",
+			)
+			.expect("valid Vertex interactions route regex"),
+		),
+		route_type: Some(Detect),
+		operation: Some(Op::Chat),
+		template: "/${version}/projects/{project}/locations/{location}/interactions",
+	});
 	// After the Gemini routes, so `/v1/models/{model}:generateContent` is classified as Gemini.
 	for (pattern, template) in [
 		(r"^/v1/models/.+$", "/v1/models/{model}"),
@@ -395,6 +415,33 @@ impl ModelRouter {
 			discovery: Default::default(),
 			models,
 			virtual_models,
+		}
+	}
+
+	pub fn register_expressions(&self, ctx: &mut cel::ContextBuilder) {
+		for authorization in self
+			.models
+			.iter()
+			.filter_map(|model| model.policies.authorization.as_ref())
+		{
+			for expression in authorization.0.expressions() {
+				ctx.register_expression(expression);
+			}
+		}
+		for model in &self.virtual_models {
+			match &model.routing {
+				VirtualModelRouting::Conditional(targets) => {
+					for expression in targets.iter().filter_map(|target| target.when.as_deref()) {
+						ctx.register_expression(expression);
+					}
+				},
+				VirtualModelRouting::Callout(callout) => {
+					for expression in callout.expressions() {
+						ctx.register_expression(expression);
+					}
+				},
+				VirtualModelRouting::Weighted(_) | VirtualModelRouting::Failover { .. } => {},
+			}
 		}
 	}
 
@@ -2613,6 +2660,11 @@ mod tests {
 				"/v1/projects/p/locations/global/publishers/google/models/gemini-2.5-pro:generateContent"
 			),
 			llm::RouteType::GenerateContent
+		);
+		assert_eq!(classify("/v1beta/interactions"), llm::RouteType::Detect);
+		assert_eq!(
+			classify("/v1beta1/projects/p/locations/global/interactions"),
+			llm::RouteType::Detect
 		);
 	}
 

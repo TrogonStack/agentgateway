@@ -9,7 +9,7 @@ use url::form_urlencoded;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::client_auth::{CertificateHeader, RawPrivateKeyJwt};
+use super::client_auth::{CertificateHeader, RawPrivateKeyJwt, sign_client_assertion};
 use super::cross_app_access::{
 	CrossAppAccessAuthConfig, CrossAppAccessEndpoint, CrossAppAccessSubjectToken,
 };
@@ -29,6 +29,17 @@ fn policy_client() -> PolicyClient {
 			.unwrap()
 			.inputs(),
 	)
+}
+
+fn policy_client_with_dynamic_address_filter() -> PolicyClient {
+	let mut inputs = Arc::unwrap_or_clone(
+		crate::test_helpers::proxymock::setup_proxy_test("{}")
+			.unwrap()
+			.inputs(),
+	);
+	inputs.upstream =
+		crate::client::Client::new(&inputs.cfg.dns, None, crate::BackendConfig::default(), None);
+	PolicyClient::new(Arc::new(inputs))
 }
 
 fn token_body() -> serde_json::Value {
@@ -235,6 +246,152 @@ fn missing_subject_token_is_invalid_request() {
 async fn sent_form_params(mock: &MockServer) -> HashMap<String, String> {
 	let req = &mock.received_requests().await.unwrap()[0];
 	form_urlencoded::parse(&req.body).into_owned().collect()
+}
+
+#[tokio::test]
+async fn token_exchange_client_sends_and_caches_the_complete_request() {
+	let first = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let second = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let audiences = vec!["audience-b".to_owned(), "audience-a".to_owned()];
+	let scopes = vec!["write".to_owned(), "read".to_owned()];
+	let resources = vec![
+		"https://resource.example/two".to_owned(),
+		"urn:resource:one".to_owned(),
+	];
+	let additional_parameters = vec![
+		("options".to_owned(), "one".to_owned()),
+		("options".to_owned(), "two".to_owned()),
+	];
+	let subject = SecretString::from("actor-jwt".to_owned());
+	let first_endpoint = format!("{}/token", first.uri());
+	exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &first_endpoint,
+				subject_token: subject.clone(),
+				audiences: &audiences,
+				scopes: &scopes,
+				resources: &resources,
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &additional_parameters,
+			},
+		)
+		.await
+		.unwrap();
+	exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &first_endpoint,
+				subject_token: subject.clone(),
+				audiences: &audiences,
+				scopes: &scopes,
+				resources: &resources,
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &additional_parameters,
+			},
+		)
+		.await
+		.unwrap();
+	let second_endpoint = format!("{}/token", second.uri());
+	exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &second_endpoint,
+				subject_token: subject,
+				audiences: &audiences,
+				scopes: &scopes,
+				resources: &resources,
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &additional_parameters,
+			},
+		)
+		.await
+		.unwrap();
+
+	let requests = first.received_requests().await.unwrap();
+	assert_eq!(requests.len(), 1);
+	let pairs = form_urlencoded::parse(&requests[0].body)
+		.into_owned()
+		.collect::<Vec<_>>();
+	for pair in [
+		("grant_type", GRANT_TYPE_TOKEN_EXCHANGE),
+		("subject_token", "actor-jwt"),
+		("subject_token_type", TOKEN_TYPE_JWT),
+		("requested_token_type", TOKEN_TYPE_ACCESS),
+		("audience", "audience-a"),
+		("audience", "audience-b"),
+		("scope", "read write"),
+		("resource", "https://resource.example/two"),
+		("resource", "urn:resource:one"),
+		("options", "one"),
+		("options", "two"),
+	] {
+		assert!(
+			pairs
+				.iter()
+				.any(|actual| actual.0 == pair.0 && actual.1 == pair.1)
+		);
+	}
+	assert_eq!(second.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_unsafe_endpoint_addresses() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(token_body())).await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client_with_dynamic_address_filter(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: None,
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(matches!(
+		error,
+		FetchError::Backend(BackendAuthError::Local(_))
+	));
+	assert!(endpoint.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn token_exchange_client_rejects_mismatched_issued_type_without_token_type() {
+	let endpoint = mock_token_endpoint(ResponseTemplate::new(200).set_body_json(json!({
+		"access_token": "upstream-token",
+		"issued_token_type": TOKEN_TYPE_JWT,
+	})))
+	.await;
+	let exchange =
+		TokenExchangeClient::new(Duration::from_secs(60), Duration::from_secs(4), 1024 * 1024);
+	let error = exchange
+		.exchange(
+			&policy_client(),
+			TokenExchangeRequest {
+				endpoint: &format!("{}/token", endpoint.uri()),
+				subject_token: SecretString::from("actor-jwt".to_owned()),
+				audiences: &[],
+				scopes: &[],
+				resources: &[],
+				requested_token_type: Some(TOKEN_TYPE_ACCESS),
+				additional_parameters: &[],
+			},
+		)
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("expected"), "got: {error}");
 }
 
 fn assert_proto_err_contains(proto: proto::OAuthTokenExchange, expected: &str) {
@@ -758,7 +915,7 @@ async fn private_key_jwt_sends_client_assertion_form_fields() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: Some("kid-1".into()),
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.unwrap();
 	let a = OAuthTokenExchangeAuth {
@@ -815,7 +972,7 @@ fn private_key_jwt_debug_redacts_key_and_certificate() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: Some("kid-1".into()),
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	};
 	let raw_debug = format!("{raw:?}");
 	assert!(!raw_debug.contains(TEST_EC_PRIVATE_KEY_PEM));
@@ -862,7 +1019,7 @@ fn private_key_jwt_signs_with_ps256() {
 		certificate_header: None,
 		alg: JwtSigningAlg::Ps256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.unwrap();
 
@@ -898,7 +1055,7 @@ fn private_key_jwt_requires_certificate_and_header_together(
 		certificate_header: with_certificate_header.then_some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.expect_err("certificate and certificate_header must be configured together");
 	assert!(err.contains(expected), "got: {err}");
@@ -958,7 +1115,7 @@ fn private_key_jwt_rejects_invalid_certificate_in_chain() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.expect_err("every x5c entry must be a valid X.509 certificate");
 	assert!(
@@ -975,7 +1132,7 @@ fn private_key_jwt_warns_but_accepts_mismatched_certificate() {
 		certificate_header: Some(CertificateHeader::X5c),
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.expect("a certificate mismatch must remain non-fatal");
 }
@@ -1719,7 +1876,7 @@ async fn maps_token_endpoint_status_to_proxy_status(
 	.unwrap_err();
 	if status != 400 {
 		let msg = err.to_string();
-		assert!(msg.contains(&format!("token exchange returned status {status}")));
+		assert!(msg.contains(&format!("token endpoint returned status {status}")));
 		assert!(!msg.contains("invalid_grant"), "got: {msg}");
 		assert!(!msg.contains("provider diagnostic"), "got: {msg}");
 	}
@@ -1769,6 +1926,7 @@ async fn appends_additional_params() {
 			("org".into(), "o2".into()),
 		],
 		chained_extra_params: vec![],
+		cache_context: vec![],
 	};
 
 	fetch_token(&policy_client(), &a, req).await.unwrap();
@@ -2001,7 +2159,7 @@ fn private_key_jwt_serialization_omits_unset_optional_headers() {
 		certificate_header: None,
 		alg: JwtSigningAlg::Es256,
 		kid: None,
-		assertion_audience: "https://issuer.example/token".into(),
+		assertion_audience: Some("https://issuer.example/token".into()),
 	})
 	.unwrap();
 
@@ -2290,6 +2448,7 @@ async fn sends_actor_token() {
 		actor: Some(("actor-tok".to_string().into(), OAuthTokenType::Jwt)),
 		extra_params: vec![],
 		chained_extra_params: vec![],
+		cache_context: vec![],
 	};
 
 	fetch_token(&policy_client(), &a, req).await.unwrap();
@@ -2729,4 +2888,129 @@ fn rejects_only_expired_jwt_subject_tokens(
 fn allows_opaque_subject_token() {
 	let auth = auth(Arc::new(SimpleBackendReference::Invalid));
 	assert!(auth.build_exchange_request(&incoming_request()).is_ok());
+}
+
+#[tokio::test]
+async fn client_credentials_fetches_caches_and_attaches_token() {
+	let mock = MockServer::start().await;
+	Mock::given(method("POST"))
+		.and(path("/oauth/token"))
+		.and(wiremock::matchers::header(
+			"authorization",
+			"Basic bXktY2xpZW50Om15LXNlY3JldA==",
+		))
+		.and(wiremock::matchers::body_string_contains(
+			"grant_type=client_credentials",
+		))
+		.and(wiremock::matchers::body_string_contains("scope=read+write"))
+		.and(wiremock::matchers::body_string_contains(
+			"audience=https%3A%2F%2Fapi.example",
+		))
+		.and(wiremock::matchers::body_string_contains(
+			"resource=https%3A%2F%2Fres.example",
+		))
+		.and(wiremock::matchers::body_string_contains("tenant=acme"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({
+			"access_token": "m2m-token",
+			"token_type": "Bearer",
+			"expires_in": 600
+		})))
+		.expect(1)
+		.mount(&mock)
+		.await;
+
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(json!({
+		"host": format!("http://{}/oauth/token", mock.address()),
+		"clientAuth": {
+			"clientId": "my-client",
+			"clientSecret": "my-secret"
+		},
+		"scopes": ["read", "write"],
+		"audiences": ["https://api.example"],
+		"resources": ["https://res.example"],
+		"additionalParams": {
+			"tenant": "request.headers['x-tenant']"
+		}
+	}))
+	.unwrap();
+	cc.validate_load().unwrap();
+
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthClientCredentials(Box::new(cc)),
+	);
+	assert_eq!(backend_auth.cel_expressions().count(), 1);
+
+	for _ in 0..2 {
+		let mut req = ::http::Request::builder()
+			.method(::http::Method::GET)
+			.uri("http://upstream/")
+			.header("x-tenant", "acme")
+			.body(Body::empty())
+			.unwrap();
+		crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+			.await
+			.unwrap();
+		assert_eq!(
+			req
+				.headers()
+				.get(::http::header::AUTHORIZATION)
+				.unwrap()
+				.to_str()
+				.unwrap(),
+			"Bearer m2m-token"
+		);
+	}
+}
+
+#[tokio::test]
+async fn client_credentials_400_maps_to_backend_auth_failed() {
+	let mock = MockServer::start().await;
+	Mock::given(method("POST"))
+		.and(path("/oauth/token"))
+		.respond_with(ResponseTemplate::new(400).set_body_json(json!({
+			"error": "invalid_scope"
+		})))
+		.mount(&mock)
+		.await;
+
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(json!({
+		"host": format!("http://{}/oauth/token", mock.address()),
+		"clientAuth": {
+			"clientId": "my-client",
+			"clientSecret": "my-secret"
+		}
+	}))
+	.unwrap();
+	let backend_auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthClientCredentials(Box::new(cc)),
+	);
+	let mut req = ::http::Request::builder()
+		.method(::http::Method::GET)
+		.uri("http://upstream/")
+		.body(Body::empty())
+		.unwrap();
+	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(err, ProxyError::BackendAuthenticationFailed(_)),
+		"expected BackendAuthenticationFailed, got {err:?}"
+	);
+}
+
+#[test]
+fn client_credentials_rejects_public_client() {
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(json!({
+		"host": "https://auth.example.com/oauth/token",
+		"clientAuth": {
+			"clientId": "public-client",
+			"method": "clientSecretPost"
+		}
+	}))
+	.unwrap();
+	let err = cc.validate_load().unwrap_err();
+	assert!(
+		err.contains("client_secret") || err.contains("private_key_jwt"),
+		"unexpected error: {err}"
+	);
 }

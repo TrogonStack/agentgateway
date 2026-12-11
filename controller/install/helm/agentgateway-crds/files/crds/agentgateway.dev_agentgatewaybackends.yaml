@@ -73,7 +73,10 @@ spec:
                 - port
                 type: object
               ai:
-                description: LLM backend.
+                description: |-
+                  LLM backend.
+                  This field is discouraged. Use AgentgatewayModel for new configurations.
+                  Clients can then select a model by name on shared LLM endpoints.
                 properties:
                   groups:
                     description: |-
@@ -372,6 +375,25 @@ spec:
                                     && self.backendRef.group == ''inference.networking.k8s.io''
                                     && has(self.backendRef.kind) && self.backendRef.kind
                                     == ''InferencePool''))'
+                              databricks:
+                                description: Databricks provider settings.
+                                properties:
+                                  model:
+                                    description: |-
+                                      Model name override, such as `system.ai.claude-sonnet-4-5`.
+                                      If unset, the model name is taken from the request.
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                  workspace:
+                                    description: The Databricks workspace host, such
+                                      as `my-workspace.cloud.databricks.com`.
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - workspace
+                                type: object
                               gemini:
                                 description: Gemini provider settings.
                                 properties:
@@ -718,6 +740,51 @@ spec:
                                                           minItems: 1
                                                           type: array
                                                           x-kubernetes-list-type: set
+                                                        categoryThresholds:
+                                                          description: |-
+                                                            Per-category thresholds; omitted categories are never blocked.
+                                                            Mutually exclusive with severityThreshold.
+                                                          properties:
+                                                            hate:
+                                                              description: Hate category
+                                                                threshold (0-6). Content
+                                                                at or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            selfHarm:
+                                                              description: SelfHarm
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            sexual:
+                                                              description: Sexual
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            violence:
+                                                              description: Violence
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                          type: object
                                                         haltOnBlocklistHit:
                                                           description: When true,
                                                             further analysis stops
@@ -733,6 +800,12 @@ spec:
                                                           minimum: 0
                                                           type: integer
                                                       type: object
+                                                      x-kubernetes-validations:
+                                                      - message: severityThreshold
+                                                          and categoryThresholds are
+                                                          mutually exclusive
+                                                        rule: '!(has(self.severityThreshold)
+                                                          && has(self.categoryThresholds))'
                                                     detectJailbreak:
                                                       description: |-
                                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -1279,6 +1352,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -1882,6 +1956,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -2508,6 +2583,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -3479,6 +3555,7 @@ spec:
                                                             For example: `X25519_MLKEM768,X25519`.
                                                           items:
                                                             enum:
+                                                            - MLKEM1024
                                                             - P-256
                                                             - P-384
                                                             - X25519
@@ -4090,6 +4167,51 @@ spec:
                                                           minItems: 1
                                                           type: array
                                                           x-kubernetes-list-type: set
+                                                        categoryThresholds:
+                                                          description: |-
+                                                            Per-category thresholds; omitted categories are never blocked.
+                                                            Mutually exclusive with severityThreshold.
+                                                          properties:
+                                                            hate:
+                                                              description: Hate category
+                                                                threshold (0-6). Content
+                                                                at or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            selfHarm:
+                                                              description: SelfHarm
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            sexual:
+                                                              description: Sexual
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                            violence:
+                                                              description: Violence
+                                                                category threshold
+                                                                (0-6). Content at
+                                                                or above this level
+                                                                is blocked.
+                                                              format: int32
+                                                              maximum: 6
+                                                              minimum: 0
+                                                              type: integer
+                                                          type: object
                                                         haltOnBlocklistHit:
                                                           description: When true,
                                                             further analysis stops
@@ -4105,6 +4227,12 @@ spec:
                                                           minimum: 0
                                                           type: integer
                                                       type: object
+                                                      x-kubernetes-validations:
+                                                      - message: severityThreshold
+                                                          and categoryThresholds are
+                                                          mutually exclusive
+                                                        rule: '!(has(self.severityThreshold)
+                                                          && has(self.categoryThresholds))'
                                                     detectJailbreak:
                                                       description: |-
                                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -4651,6 +4779,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -5254,6 +5383,7 @@ spec:
                                                                 For example: `X25519_MLKEM768,X25519`.
                                                               items:
                                                                 enum:
+                                                                - MLKEM1024
                                                                 - P-256
                                                                 - P-384
                                                                 - X25519
@@ -6240,6 +6370,7 @@ spec:
                                                             For example: `X25519_MLKEM768,X25519`.
                                                           items:
                                                             enum:
+                                                            - MLKEM1024
                                                             - P-256
                                                             - P-384
                                                             - X25519
@@ -7325,6 +7456,8 @@ spec:
                                                     description: Default 8192; 0 disables
                                                       the cache.
                                                     format: int32
+                                                    maximum: 2147483647
+                                                    minimum: 0
                                                     type: integer
                                                 type: object
                                             type: object
@@ -7419,9 +7552,9 @@ spec:
                                                         - RS512
                                                         type: string
                                                       assertionAudience:
-                                                        description: Audience for
-                                                          the client assertion, typically
-                                                          the token endpoint URL.
+                                                        description: |-
+                                                          Audience for the client assertion, typically the token endpoint URL.
+                                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                         minLength: 1
                                                         type: string
                                                       certificateHeader:
@@ -7527,7 +7660,6 @@ spec:
                                                             : (has(self.kind) && size(self.kind)
                                                             > 0)'
                                                     required:
-                                                    - assertionAudience
                                                     - signingKeyRef
                                                     type: object
                                                     x-kubernetes-validations:
@@ -7596,6 +7728,10 @@ spec:
                                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                     || (has(self.method) && self.method
                                                     == 'ClientSecretPost')
+                                                - message: assertionAudience is required
+                                                    when using privateKeyJwt
+                                                  rule: '!has(self.privateKeyJwt)
+                                                    || has(self.privateKeyJwt.assertionAudience)'
                                               path:
                                                 description: Token endpoint path;
                                                   defaults to "/". Must start with
@@ -7713,9 +7849,9 @@ spec:
                                                         - RS512
                                                         type: string
                                                       assertionAudience:
-                                                        description: Audience for
-                                                          the client assertion, typically
-                                                          the token endpoint URL.
+                                                        description: |-
+                                                          Audience for the client assertion, typically the token endpoint URL.
+                                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                         minLength: 1
                                                         type: string
                                                       certificateHeader:
@@ -7821,7 +7957,6 @@ spec:
                                                             : (has(self.kind) && size(self.kind)
                                                             > 0)'
                                                     required:
-                                                    - assertionAudience
                                                     - signingKeyRef
                                                     type: object
                                                     x-kubernetes-validations:
@@ -7890,6 +8025,10 @@ spec:
                                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                     || (has(self.method) && self.method
                                                     == 'ClientSecretPost')
+                                                - message: assertionAudience is required
+                                                    when using privateKeyJwt
+                                                  rule: '!has(self.privateKeyJwt)
+                                                    || has(self.privateKeyJwt.assertionAudience)'
                                               path:
                                                 description: Token endpoint path;
                                                   defaults to "/". Must start with
@@ -8087,6 +8226,27 @@ spec:
                                             - RS384
                                             - RS512
                                             type: string
+                                          claimExpressions:
+                                            additionalProperties:
+                                              description: A Common Expression Language
+                                                (CEL) expression.
+                                              maxLength: 16384
+                                              minLength: 1
+                                              type: string
+                                            description: |-
+                                              Per-request claims from CEL over the request, keyed by claim name.
+                                              Names must not appear in claims; iat, exp, and nbf are reserved.
+                                            maxProperties: 64
+                                            minProperties: 1
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: claimExpressions may not set
+                                                reserved claims iat, exp, or nbf
+                                              rule: self.all(k, !(k in ['iat', 'exp',
+                                                'nbf']))
+                                            - message: claimExpressions names must
+                                                not be empty
+                                              rule: self.all(k, k != '')
                                           claims:
                                             additionalProperties:
                                               x-kubernetes-preserve-unknown-fields: true
@@ -8146,6 +8306,20 @@ spec:
                                                 be set
                                               rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
                                                 == 1
+                                          requiredClaims:
+                                            description: |-
+                                              Claims that must be present in the token; a required claim whose
+                                              expression fails or yields null rejects the request. Each entry must
+                                              name a claim configured in claims or claimExpressions.
+                                            items:
+                                              type: string
+                                            maxItems: 64
+                                            type: array
+                                            x-kubernetes-validations:
+                                            - message: requiredClaims may not list
+                                                reserved claims iat, exp, or nbf
+                                              rule: self.all(k, !(k in ['iat', 'exp',
+                                                'nbf']))
                                           signingKeyRef:
                                             description: Secret providing the `signingKey`
                                               key with a PEM-encoded RSA or EC private
@@ -8242,6 +8416,410 @@ spec:
                                         - message: exactly one of the fields in [header
                                             queryParameter cookie] must be set
                                           rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
+                                            == 1
+                                      oauthClientCredentials:
+                                        description: |-
+                                          OAuth 2.0 client credentials grant (RFC 6749 §4.4) authentication.
+                                          If this configuration is invalid, requests using it are rejected.
+                                        properties:
+                                          additionalParams:
+                                            additionalProperties:
+                                              description: A Common Expression Language
+                                                (CEL) expression.
+                                              maxLength: 16384
+                                              minLength: 1
+                                              type: string
+                                            description: |-
+                                              Extra form params; values are CEL expressions over the incoming request.
+                                              Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
+                                            maxProperties: 64
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: additionalParams may not override
+                                                a reserved OAuth parameter
+                                              rule: self.all(k, !(k.lowerAscii() in
+                                                ['grant_type', 'subject_token', 'subject_token_type',
+                                                'actor_token', 'actor_token_type',
+                                                'assertion', 'audience', 'resource',
+                                                'scope', 'requested_token_type', 'client_id',
+                                                'client_secret', 'client_assertion',
+                                                'client_assertion_type']))
+                                          audiences:
+                                            description: Audiences sent to the token
+                                              endpoint.
+                                            items:
+                                              maxLength: 256
+                                              minLength: 1
+                                              type: string
+                                            maxItems: 64
+                                            minItems: 1
+                                            type: array
+                                          backendRef:
+                                            description: Backend for this policy;
+                                              mutually exclusive with `url`.
+                                            properties:
+                                              group:
+                                                default: ""
+                                                description: API group of the referent;
+                                                  empty selects the core API group
+                                                maxLength: 253
+                                                pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                                type: string
+                                              kind:
+                                                default: Service
+                                                description: Kind of the referent.
+                                                  Defaults to `Service`
+                                                maxLength: 63
+                                                minLength: 1
+                                                pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                                type: string
+                                              name:
+                                                description: Name of the referent
+                                                maxLength: 253
+                                                minLength: 1
+                                                type: string
+                                              namespace:
+                                                description: Namespace of the referent;
+                                                  defaults to the local namespace.
+                                                  Cross-namespace references require
+                                                  a ReferenceGrant in the target namespace
+                                                maxLength: 63
+                                                minLength: 1
+                                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                                type: string
+                                              port:
+                                                description: Destination port; required
+                                                  when the referent is a `Service`
+                                                format: int32
+                                                maximum: 65535
+                                                minimum: 1
+                                                type: integer
+                                            required:
+                                            - name
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: Must have port for Service
+                                                reference
+                                              rule: '(size(self.group) == 0 && self.kind
+                                                == ''Service'') ? has(self.port) :
+                                                true'
+                                          cache:
+                                            description: Response cache configuration.
+                                            properties:
+                                              inMemory:
+                                                properties:
+                                                  defaultTtl:
+                                                    description: TTL used when the
+                                                      token endpoint omits expires_in.
+                                                      Default 300s.
+                                                    maxLength: 32
+                                                    pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                                    type: string
+                                                    x-kubernetes-validations:
+                                                    - message: defaultTtl must be
+                                                        at least 1 second
+                                                      rule: duration(self) >= duration('1s')
+                                                  maxEntries:
+                                                    description: Default 8192; 0 disables
+                                                      the cache.
+                                                    format: int32
+                                                    maximum: 2147483647
+                                                    minimum: 0
+                                                    type: integer
+                                                type: object
+                                            type: object
+                                          clientAuth:
+                                            description: Client authentication for
+                                              the token endpoint.
+                                            properties:
+                                              clientId:
+                                                description: Client ID sent to the
+                                                  token endpoint.
+                                                minLength: 1
+                                                type: string
+                                              method:
+                                                description: Client authentication
+                                                  method. Defaults to ClientSecretBasic.
+                                                enum:
+                                                - ClientSecretBasic
+                                                - ClientSecretPost
+                                                - PrivateKeyJwt
+                                                type: string
+                                              privateKeyJwt:
+                                                description: Client assertion settings.
+                                                  Required when method is PrivateKeyJwt.
+                                                properties:
+                                                  alg:
+                                                    description: JWS signing algorithm.
+                                                      Defaults to RS256.
+                                                    enum:
+                                                    - ES256
+                                                    - ES384
+                                                    - PS256
+                                                    - RS256
+                                                    - RS384
+                                                    - RS512
+                                                    type: string
+                                                  assertionAudience:
+                                                    description: |-
+                                                      Audience for the client assertion, typically the token endpoint URL.
+                                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
+                                                    minLength: 1
+                                                    type: string
+                                                  certificateHeader:
+                                                    description: JWS certificate header.
+                                                      Required when certificateRef
+                                                      is set.
+                                                    enum:
+                                                    - x5c
+                                                    - x5t#S256
+                                                    type: string
+                                                  certificateRef:
+                                                    description: |-
+                                                      PEM-encoded X.509 certificate chain, leaf first, for certificateHeader. The
+                                                      leaf public key should match signingKeyRef; a mismatch only logs a warning
+                                                      but the token endpoint will reject the assertions. Required when
+                                                      certificateHeader is set. The key defaults to `certificate`.
+                                                    properties:
+                                                      group:
+                                                        description: API group of
+                                                          the credential; empty is
+                                                          the core group
+                                                        type: string
+                                                      key:
+                                                        description: Key within the
+                                                          credential; the default
+                                                          depends on the field
+                                                        maxLength: 253
+                                                        minLength: 1
+                                                        type: string
+                                                      kind:
+                                                        description: Kind of the credential;
+                                                          defaults to `Secret`
+                                                        type: string
+                                                      name:
+                                                        description: Name of the referenced
+                                                          credential
+                                                        maxLength: 253
+                                                        minLength: 1
+                                                        type: string
+                                                    required:
+                                                    - name
+                                                    type: object
+                                                    x-kubernetes-map-type: atomic
+                                                    x-kubernetes-validations:
+                                                    - message: custom credential refs
+                                                        must set both group and kind
+                                                      rule: '(!has(self.group) ||
+                                                        size(self.group) == 0) ? (!has(self.kind)
+                                                        || size(self.kind) == 0 ||
+                                                        self.kind == ''Secret'') :
+                                                        (has(self.kind) && size(self.kind)
+                                                        > 0)'
+                                                  kid:
+                                                    description: Optional JWS key
+                                                      ID header.
+                                                    type: string
+                                                  signingKeyRef:
+                                                    description: PEM-encoded RSA or
+                                                      EC private key; key defaults
+                                                      to `signingKey`.
+                                                    properties:
+                                                      group:
+                                                        description: API group of
+                                                          the credential; empty is
+                                                          the core group
+                                                        type: string
+                                                      key:
+                                                        description: Key within the
+                                                          credential; the default
+                                                          depends on the field
+                                                        maxLength: 253
+                                                        minLength: 1
+                                                        type: string
+                                                      kind:
+                                                        description: Kind of the credential;
+                                                          defaults to `Secret`
+                                                        type: string
+                                                      name:
+                                                        description: Name of the referenced
+                                                          credential
+                                                        maxLength: 253
+                                                        minLength: 1
+                                                        type: string
+                                                    required:
+                                                    - name
+                                                    type: object
+                                                    x-kubernetes-map-type: atomic
+                                                    x-kubernetes-validations:
+                                                    - message: custom credential refs
+                                                        must set both group and kind
+                                                      rule: '(!has(self.group) ||
+                                                        size(self.group) == 0) ? (!has(self.kind)
+                                                        || size(self.kind) == 0 ||
+                                                        self.kind == ''Secret'') :
+                                                        (has(self.kind) && size(self.kind)
+                                                        > 0)'
+                                                required:
+                                                - signingKeyRef
+                                                type: object
+                                                x-kubernetes-validations:
+                                                - message: certificateRef and certificateHeader
+                                                    must be set together
+                                                  rule: has(self.certificateRef) ==
+                                                    has(self.certificateHeader)
+                                              secretRef:
+                                                description: |-
+                                                  Secret providing the `clientSecret` key by default; override via
+                                                  `secretRef.key`. When omitted, client_id is sent without a secret, which
+                                                  is only valid with ClientSecretPost.
+                                                properties:
+                                                  group:
+                                                    description: API group of the
+                                                      credential; empty is the core
+                                                      group
+                                                    type: string
+                                                  key:
+                                                    description: Key within the credential;
+                                                      the default depends on the field
+                                                    maxLength: 253
+                                                    minLength: 1
+                                                    type: string
+                                                  kind:
+                                                    description: Kind of the credential;
+                                                      defaults to `Secret`
+                                                    type: string
+                                                  name:
+                                                    description: Name of the referenced
+                                                      credential
+                                                    maxLength: 253
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - name
+                                                type: object
+                                                x-kubernetes-map-type: atomic
+                                                x-kubernetes-validations:
+                                                - message: custom credential refs
+                                                    must set both group and kind
+                                                  rule: '(!has(self.group) || size(self.group)
+                                                    == 0) ? (!has(self.kind) || size(self.kind)
+                                                    == 0 || self.kind == ''Secret'')
+                                                    : (has(self.kind) && size(self.kind)
+                                                    > 0)'
+                                            required:
+                                            - clientId
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: privateKeyJwt settings require
+                                                method PrivateKeyJwt
+                                              rule: has(self.privateKeyJwt) == (has(self.method)
+                                                && self.method == 'PrivateKeyJwt')
+                                            - message: secretRef is not valid with
+                                                method PrivateKeyJwt
+                                              rule: '!has(self.secretRef) || !has(self.method)
+                                                || self.method != ''PrivateKeyJwt'''
+                                            - message: clientAuth without secretRef
+                                                requires method ClientSecretPost or
+                                                PrivateKeyJwt
+                                              rule: has(self.secretRef) || has(self.privateKeyJwt)
+                                                || (has(self.method) && self.method
+                                                == 'ClientSecretPost')
+                                            - message: assertionAudience is required
+                                                when using privateKeyJwt
+                                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
+                                          location:
+                                            description: |-
+                                              Where the issued token is written to the backend request.
+                                              Defaults to Authorization: Bearer.
+                                            properties:
+                                              cookie:
+                                                properties:
+                                                  name:
+                                                    maxLength: 256
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - name
+                                                type: object
+                                              header:
+                                                properties:
+                                                  name:
+                                                    description: HTTP header name;
+                                                      HTTP/2 pseudo-headers (`:name`)
+                                                      are not supported
+                                                    maxLength: 256
+                                                    minLength: 1
+                                                    pattern: ^[A-Za-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                                    type: string
+                                                  prefix:
+                                                    maxLength: 256
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - name
+                                                type: object
+                                              queryParameter:
+                                                properties:
+                                                  name:
+                                                    maxLength: 256
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - name
+                                                type: object
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: exactly one of the fields in
+                                                [header queryParameter cookie] must
+                                                be set
+                                              rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
+                                                == 1
+                                          path:
+                                            description: Token endpoint path; defaults
+                                              to "/". Must start with "/".
+                                            pattern: ^/
+                                            type: string
+                                          resources:
+                                            description: Resources sent to the token
+                                              endpoint.
+                                            items:
+                                              type: string
+                                            maxItems: 64
+                                            minItems: 1
+                                            type: array
+                                          scopes:
+                                            description: Scopes sent to the token
+                                              endpoint.
+                                            items:
+                                              type: string
+                                            maxItems: 64
+                                            minItems: 1
+                                            type: array
+                                          url:
+                                            description: |-
+                                              HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
+                                              backend TLS. The host is used as-is, so a Service hostname gets no Service policies or load
+                                              balancing.
+                                            maxLength: 1024
+                                            minLength: 1
+                                            pattern: ^https?://[^/?#@]+(/[^?#]*)?$
+                                            type: string
+                                        required:
+                                        - clientAuth
+                                        type: object
+                                        x-kubernetes-validations:
+                                        - message: path may not be set when url is
+                                            set
+                                          rule: 'has(self.url) ? !has(self.path) :
+                                            true'
+                                        - message: clientAuth requires secretRef or
+                                            privateKeyJwt for client credentials
+                                          rule: has(self.clientAuth.secretRef) ||
+                                            has(self.clientAuth.privateKeyJwt)
+                                        - message: exactly one of the fields in [backendRef
+                                            url] must be set
+                                          rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0)
                                             == 1
                                       oauthTokenExchange:
                                         description: |-
@@ -8428,6 +9006,8 @@ spec:
                                                     description: Default 8192; 0 disables
                                                       the cache.
                                                     format: int32
+                                                    maximum: 2147483647
+                                                    minimum: 0
                                                     type: integer
                                                 type: object
                                             type: object
@@ -8465,9 +9045,9 @@ spec:
                                                     - RS512
                                                     type: string
                                                   assertionAudience:
-                                                    description: Audience for the
-                                                      client assertion, typically
-                                                      the token endpoint URL.
+                                                    description: |-
+                                                      Audience for the client assertion, typically the token endpoint URL.
+                                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                     minLength: 1
                                                     type: string
                                                   certificateHeader:
@@ -8565,7 +9145,6 @@ spec:
                                                         (has(self.kind) && size(self.kind)
                                                         > 0)'
                                                 required:
-                                                - assertionAudience
                                                 - signingKeyRef
                                                 type: object
                                                 x-kubernetes-validations:
@@ -8630,6 +9209,9 @@ spec:
                                               rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                 || (has(self.method) && self.method
                                                 == 'ClientSecretPost')
+                                            - message: assertionAudience is required
+                                                when using privateKeyJwt
+                                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                                           grantType:
                                             description: RFC followed by the request.
                                               Defaults to TokenExchange (RFC 8693).
@@ -8858,14 +9440,14 @@ spec:
                                     type: object
                                     x-kubernetes-validations:
                                     - message: must specify credentials, or at most
-                                        one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/crossAppAccess/jwtSign
+                                        one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/crossAppAccess/jwtSign
                                         (credentials may be combined with a primary
                                         auth kind)
                                       rule: has(self.credentials) || has(self.key)
                                         || has(self.secretRef) || has(self.passthrough)
                                         || has(self.aws) || has(self.azure) || has(self.gcp)
-                                        || has(self.oauthTokenExchange) || has(self.crossAppAccess)
-                                        || has(self.jwtSign)
+                                        || has(self.oauthTokenExchange) || has(self.oauthClientCredentials)
+                                        || has(self.crossAppAccess) || has(self.jwtSign)
                                     - message: location may only be set for key, secretRef,
                                         or passthrough auth
                                       rule: 'has(self.location) ? has(self.key) ||
@@ -8873,8 +9455,9 @@ spec:
                                         : true'
                                     - message: at most one of the fields in [key secretRef
                                         passthrough aws azure gcp oauthTokenExchange
-                                        crossAppAccess jwtSign] may be set
-                                      rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.crossAppAccess)?1:0)+(has(self.jwtSign)?1:0)
+                                        oauthClientCredentials crossAppAccess jwtSign]
+                                        may be set
+                                      rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.oauthClientCredentials)?1:0)+(has(self.crossAppAccess)?1:0)+(has(self.jwtSign)?1:0)
                                         <= 1
                                   authorization:
                                     description: Authorization rules that clients
@@ -8929,6 +9512,7 @@ spec:
                                               When both consecutiveFailures and healthThreshold are set, the backend is evicted when either condition is met.
                                               When neither is set, a single unhealthy response can trigger eviction.
                                             format: int32
+                                            maximum: 2147483647
                                             minimum: 0
                                             type: integer
                                           duration:
@@ -9128,6 +9712,7 @@ spec:
                                           For example: `X25519_MLKEM768,X25519`.
                                         items:
                                           enum:
+                                          - MLKEM1024
                                           - P-256
                                           - P-384
                                           - X25519
@@ -9653,9 +10238,9 @@ spec:
                             - message: pathPrefix requires host to be set
                               rule: 'has(self.pathPrefix) ? has(self.host) : true'
                             - message: exactly one of the fields in [openai azureopenai
-                                azure anthropic gemini vertexai bedrock custom copilot]
-                                must be set
-                              rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)
+                                azure anthropic gemini vertexai bedrock custom copilot
+                                databricks] must be set
+                              rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)+(has(self.databricks)?1:0)
                                 == 1
                           maxItems: 16
                           minItems: 1
@@ -9957,6 +10542,24 @@ spec:
                             && self.backendRef.group == ''inference.networking.k8s.io''
                             && has(self.backendRef.kind) && self.backendRef.kind ==
                             ''InferencePool''))'
+                      databricks:
+                        description: Databricks provider settings.
+                        properties:
+                          model:
+                            description: |-
+                              Model name override, such as `system.ai.claude-sonnet-4-5`.
+                              If unset, the model name is taken from the request.
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                          workspace:
+                            description: The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                        required:
+                        - workspace
+                        type: object
                       gemini:
                         description: Gemini provider settings.
                         properties:
@@ -10101,9 +10704,9 @@ spec:
                     - message: pathPrefix requires host to be set
                       rule: 'has(self.pathPrefix) ? has(self.host) : true'
                     - message: exactly one of the fields in [openai azureopenai azure
-                        anthropic gemini vertexai bedrock custom copilot] must be
-                        set
-                      rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)
+                        anthropic gemini vertexai bedrock custom copilot databricks]
+                        must be set
+                      rule: (has(self.openai)?1:0)+(has(self.azureopenai)?1:0)+(has(self.azure)?1:0)+(has(self.anthropic)?1:0)+(has(self.gemini)?1:0)+(has(self.vertexai)?1:0)+(has(self.bedrock)?1:0)+(has(self.custom)?1:0)+(has(self.copilot)?1:0)+(has(self.databricks)?1:0)
                         == 1
                 type: object
                 x-kubernetes-validations:
@@ -10187,6 +10790,40 @@ spec:
                           maxLength: 16384
                           minLength: 1
                           type: string
+                        listCache:
+                          description: |-
+                            Caching for list responses (`tools/list`, `prompts/list`, ...) that the
+                            server does not mark as cacheable for everyone: responses with `private`
+                            cache scope, `ttlMs: 0`, or no `ttlMs`. `ttlMs: 0` is what most SDKs send
+                            by default, so it is treated like a missing hint. Responses the server
+                            marks `public` with a positive `ttlMs` are always cached for that TTL.
+                            With `selector`, the cache applies to each selected target.
+                          properties:
+                            key:
+                              description: |-
+                                CEL expression identifying who may share a cached response. Requests
+                                that evaluate to the same string share entries; responses are not
+                                cached for requests where it does not evaluate to a string. Use verified
+                                identity such as `jwt.sub`: a client-controlled value such as a request
+                                header lets any client read another user's cached list. To share entries
+                                across all requests, use a constant string such as `"'all'"`.
+                              maxLength: 16384
+                              minLength: 1
+                              type: string
+                            ttl:
+                              description: |-
+                                How long to cache a response. Capped by the server's `ttlMs` when it
+                                is positive.
+                              maxLength: 32
+                              pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: ttl must be positive
+                                rule: duration(self) > duration('0s')
+                          required:
+                          - key
+                          - ttl
+                          type: object
                         name:
                           description: Name of the MCP target.
                           maxLength: 253
@@ -10767,6 +11404,8 @@ spec:
                                                   description: Default 8192; 0 disables
                                                     the cache.
                                                   format: int32
+                                                  maximum: 2147483647
+                                                  minimum: 0
                                                   type: integer
                                               type: object
                                           type: object
@@ -10857,9 +11496,9 @@ spec:
                                                       - RS512
                                                       type: string
                                                     assertionAudience:
-                                                      description: Audience for the
-                                                        client assertion, typically
-                                                        the token endpoint URL.
+                                                      description: |-
+                                                        Audience for the client assertion, typically the token endpoint URL.
+                                                        For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                       minLength: 1
                                                       type: string
                                                     certificateHeader:
@@ -10961,7 +11600,6 @@ spec:
                                                           : (has(self.kind) && size(self.kind)
                                                           > 0)'
                                                   required:
-                                                  - assertionAudience
                                                   - signingKeyRef
                                                   type: object
                                                   x-kubernetes-validations:
@@ -11027,6 +11665,10 @@ spec:
                                                 rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                   || (has(self.method) && self.method
                                                   == 'ClientSecretPost')
+                                              - message: assertionAudience is required
+                                                  when using privateKeyJwt
+                                                rule: '!has(self.privateKeyJwt) ||
+                                                  has(self.privateKeyJwt.assertionAudience)'
                                             path:
                                               description: Token endpoint path; defaults
                                                 to "/". Must start with "/".
@@ -11140,9 +11782,9 @@ spec:
                                                       - RS512
                                                       type: string
                                                     assertionAudience:
-                                                      description: Audience for the
-                                                        client assertion, typically
-                                                        the token endpoint URL.
+                                                      description: |-
+                                                        Audience for the client assertion, typically the token endpoint URL.
+                                                        For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                       minLength: 1
                                                       type: string
                                                     certificateHeader:
@@ -11244,7 +11886,6 @@ spec:
                                                           : (has(self.kind) && size(self.kind)
                                                           > 0)'
                                                   required:
-                                                  - assertionAudience
                                                   - signingKeyRef
                                                   type: object
                                                   x-kubernetes-validations:
@@ -11310,6 +11951,10 @@ spec:
                                                 rule: has(self.secretRef) || has(self.privateKeyJwt)
                                                   || (has(self.method) && self.method
                                                   == 'ClientSecretPost')
+                                              - message: assertionAudience is required
+                                                  when using privateKeyJwt
+                                                rule: '!has(self.privateKeyJwt) ||
+                                                  has(self.privateKeyJwt.assertionAudience)'
                                             path:
                                               description: Token endpoint path; defaults
                                                 to "/". Must start with "/".
@@ -11504,6 +12149,27 @@ spec:
                                           - RS384
                                           - RS512
                                           type: string
+                                        claimExpressions:
+                                          additionalProperties:
+                                            description: A Common Expression Language
+                                              (CEL) expression.
+                                            maxLength: 16384
+                                            minLength: 1
+                                            type: string
+                                          description: |-
+                                            Per-request claims from CEL over the request, keyed by claim name.
+                                            Names must not appear in claims; iat, exp, and nbf are reserved.
+                                          maxProperties: 64
+                                          minProperties: 1
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: claimExpressions may not set
+                                              reserved claims iat, exp, or nbf
+                                            rule: self.all(k, !(k in ['iat', 'exp',
+                                              'nbf']))
+                                          - message: claimExpressions names must not
+                                              be empty
+                                            rule: self.all(k, k != '')
                                         claims:
                                           additionalProperties:
                                             x-kubernetes-preserve-unknown-fields: true
@@ -11563,6 +12229,20 @@ spec:
                                               be set
                                             rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
                                               == 1
+                                        requiredClaims:
+                                          description: |-
+                                            Claims that must be present in the token; a required claim whose
+                                            expression fails or yields null rejects the request. Each entry must
+                                            name a claim configured in claims or claimExpressions.
+                                          items:
+                                            type: string
+                                          maxItems: 64
+                                          type: array
+                                          x-kubernetes-validations:
+                                          - message: requiredClaims may not list reserved
+                                              claims iat, exp, or nbf
+                                            rule: self.all(k, !(k in ['iat', 'exp',
+                                              'nbf']))
                                         signingKeyRef:
                                           description: Secret providing the `signingKey`
                                             key with a PEM-encoded RSA or EC private
@@ -11657,6 +12337,400 @@ spec:
                                       - message: exactly one of the fields in [header
                                           queryParameter cookie] must be set
                                         rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
+                                          == 1
+                                    oauthClientCredentials:
+                                      description: |-
+                                        OAuth 2.0 client credentials grant (RFC 6749 §4.4) authentication.
+                                        If this configuration is invalid, requests using it are rejected.
+                                      properties:
+                                        additionalParams:
+                                          additionalProperties:
+                                            description: A Common Expression Language
+                                              (CEL) expression.
+                                            maxLength: 16384
+                                            minLength: 1
+                                            type: string
+                                          description: |-
+                                            Extra form params; values are CEL expressions over the incoming request.
+                                            Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
+                                          maxProperties: 64
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: additionalParams may not override
+                                              a reserved OAuth parameter
+                                            rule: self.all(k, !(k.lowerAscii() in
+                                              ['grant_type', 'subject_token', 'subject_token_type',
+                                              'actor_token', 'actor_token_type', 'assertion',
+                                              'audience', 'resource', 'scope', 'requested_token_type',
+                                              'client_id', 'client_secret', 'client_assertion',
+                                              'client_assertion_type']))
+                                        audiences:
+                                          description: Audiences sent to the token
+                                            endpoint.
+                                          items:
+                                            maxLength: 256
+                                            minLength: 1
+                                            type: string
+                                          maxItems: 64
+                                          minItems: 1
+                                          type: array
+                                        backendRef:
+                                          description: Backend for this policy; mutually
+                                            exclusive with `url`.
+                                          properties:
+                                            group:
+                                              default: ""
+                                              description: API group of the referent;
+                                                empty selects the core API group
+                                              maxLength: 253
+                                              pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                              type: string
+                                            kind:
+                                              default: Service
+                                              description: Kind of the referent. Defaults
+                                                to `Service`
+                                              maxLength: 63
+                                              minLength: 1
+                                              pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                              type: string
+                                            name:
+                                              description: Name of the referent
+                                              maxLength: 253
+                                              minLength: 1
+                                              type: string
+                                            namespace:
+                                              description: Namespace of the referent;
+                                                defaults to the local namespace. Cross-namespace
+                                                references require a ReferenceGrant
+                                                in the target namespace
+                                              maxLength: 63
+                                              minLength: 1
+                                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                              type: string
+                                            port:
+                                              description: Destination port; required
+                                                when the referent is a `Service`
+                                              format: int32
+                                              maximum: 65535
+                                              minimum: 1
+                                              type: integer
+                                          required:
+                                          - name
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: Must have port for Service reference
+                                            rule: '(size(self.group) == 0 && self.kind
+                                              == ''Service'') ? has(self.port) : true'
+                                        cache:
+                                          description: Response cache configuration.
+                                          properties:
+                                            inMemory:
+                                              properties:
+                                                defaultTtl:
+                                                  description: TTL used when the token
+                                                    endpoint omits expires_in. Default
+                                                    300s.
+                                                  maxLength: 32
+                                                  pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                                  type: string
+                                                  x-kubernetes-validations:
+                                                  - message: defaultTtl must be at
+                                                      least 1 second
+                                                    rule: duration(self) >= duration('1s')
+                                                maxEntries:
+                                                  description: Default 8192; 0 disables
+                                                    the cache.
+                                                  format: int32
+                                                  maximum: 2147483647
+                                                  minimum: 0
+                                                  type: integer
+                                              type: object
+                                          type: object
+                                        clientAuth:
+                                          description: Client authentication for the
+                                            token endpoint.
+                                          properties:
+                                            clientId:
+                                              description: Client ID sent to the token
+                                                endpoint.
+                                              minLength: 1
+                                              type: string
+                                            method:
+                                              description: Client authentication method.
+                                                Defaults to ClientSecretBasic.
+                                              enum:
+                                              - ClientSecretBasic
+                                              - ClientSecretPost
+                                              - PrivateKeyJwt
+                                              type: string
+                                            privateKeyJwt:
+                                              description: Client assertion settings.
+                                                Required when method is PrivateKeyJwt.
+                                              properties:
+                                                alg:
+                                                  description: JWS signing algorithm.
+                                                    Defaults to RS256.
+                                                  enum:
+                                                  - ES256
+                                                  - ES384
+                                                  - PS256
+                                                  - RS256
+                                                  - RS384
+                                                  - RS512
+                                                  type: string
+                                                assertionAudience:
+                                                  description: |-
+                                                    Audience for the client assertion, typically the token endpoint URL.
+                                                    For OIDC, defaults to the provider's token endpoint URL when omitted.
+                                                  minLength: 1
+                                                  type: string
+                                                certificateHeader:
+                                                  description: JWS certificate header.
+                                                    Required when certificateRef is
+                                                    set.
+                                                  enum:
+                                                  - x5c
+                                                  - x5t#S256
+                                                  type: string
+                                                certificateRef:
+                                                  description: |-
+                                                    PEM-encoded X.509 certificate chain, leaf first, for certificateHeader. The
+                                                    leaf public key should match signingKeyRef; a mismatch only logs a warning
+                                                    but the token endpoint will reject the assertions. Required when
+                                                    certificateHeader is set. The key defaults to `certificate`.
+                                                  properties:
+                                                    group:
+                                                      description: API group of the
+                                                        credential; empty is the core
+                                                        group
+                                                      type: string
+                                                    key:
+                                                      description: Key within the
+                                                        credential; the default depends
+                                                        on the field
+                                                      maxLength: 253
+                                                      minLength: 1
+                                                      type: string
+                                                    kind:
+                                                      description: Kind of the credential;
+                                                        defaults to `Secret`
+                                                      type: string
+                                                    name:
+                                                      description: Name of the referenced
+                                                        credential
+                                                      maxLength: 253
+                                                      minLength: 1
+                                                      type: string
+                                                  required:
+                                                  - name
+                                                  type: object
+                                                  x-kubernetes-map-type: atomic
+                                                  x-kubernetes-validations:
+                                                  - message: custom credential refs
+                                                      must set both group and kind
+                                                    rule: '(!has(self.group) || size(self.group)
+                                                      == 0) ? (!has(self.kind) ||
+                                                      size(self.kind) == 0 || self.kind
+                                                      == ''Secret'') : (has(self.kind)
+                                                      && size(self.kind) > 0)'
+                                                kid:
+                                                  description: Optional JWS key ID
+                                                    header.
+                                                  type: string
+                                                signingKeyRef:
+                                                  description: PEM-encoded RSA or
+                                                    EC private key; key defaults to
+                                                    `signingKey`.
+                                                  properties:
+                                                    group:
+                                                      description: API group of the
+                                                        credential; empty is the core
+                                                        group
+                                                      type: string
+                                                    key:
+                                                      description: Key within the
+                                                        credential; the default depends
+                                                        on the field
+                                                      maxLength: 253
+                                                      minLength: 1
+                                                      type: string
+                                                    kind:
+                                                      description: Kind of the credential;
+                                                        defaults to `Secret`
+                                                      type: string
+                                                    name:
+                                                      description: Name of the referenced
+                                                        credential
+                                                      maxLength: 253
+                                                      minLength: 1
+                                                      type: string
+                                                  required:
+                                                  - name
+                                                  type: object
+                                                  x-kubernetes-map-type: atomic
+                                                  x-kubernetes-validations:
+                                                  - message: custom credential refs
+                                                      must set both group and kind
+                                                    rule: '(!has(self.group) || size(self.group)
+                                                      == 0) ? (!has(self.kind) ||
+                                                      size(self.kind) == 0 || self.kind
+                                                      == ''Secret'') : (has(self.kind)
+                                                      && size(self.kind) > 0)'
+                                              required:
+                                              - signingKeyRef
+                                              type: object
+                                              x-kubernetes-validations:
+                                              - message: certificateRef and certificateHeader
+                                                  must be set together
+                                                rule: has(self.certificateRef) ==
+                                                  has(self.certificateHeader)
+                                            secretRef:
+                                              description: |-
+                                                Secret providing the `clientSecret` key by default; override via
+                                                `secretRef.key`. When omitted, client_id is sent without a secret, which
+                                                is only valid with ClientSecretPost.
+                                              properties:
+                                                group:
+                                                  description: API group of the credential;
+                                                    empty is the core group
+                                                  type: string
+                                                key:
+                                                  description: Key within the credential;
+                                                    the default depends on the field
+                                                  maxLength: 253
+                                                  minLength: 1
+                                                  type: string
+                                                kind:
+                                                  description: Kind of the credential;
+                                                    defaults to `Secret`
+                                                  type: string
+                                                name:
+                                                  description: Name of the referenced
+                                                    credential
+                                                  maxLength: 253
+                                                  minLength: 1
+                                                  type: string
+                                              required:
+                                              - name
+                                              type: object
+                                              x-kubernetes-map-type: atomic
+                                              x-kubernetes-validations:
+                                              - message: custom credential refs must
+                                                  set both group and kind
+                                                rule: '(!has(self.group) || size(self.group)
+                                                  == 0) ? (!has(self.kind) || size(self.kind)
+                                                  == 0 || self.kind == ''Secret'')
+                                                  : (has(self.kind) && size(self.kind)
+                                                  > 0)'
+                                          required:
+                                          - clientId
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: privateKeyJwt settings require
+                                              method PrivateKeyJwt
+                                            rule: has(self.privateKeyJwt) == (has(self.method)
+                                              && self.method == 'PrivateKeyJwt')
+                                          - message: secretRef is not valid with method
+                                              PrivateKeyJwt
+                                            rule: '!has(self.secretRef) || !has(self.method)
+                                              || self.method != ''PrivateKeyJwt'''
+                                          - message: clientAuth without secretRef
+                                              requires method ClientSecretPost or
+                                              PrivateKeyJwt
+                                            rule: has(self.secretRef) || has(self.privateKeyJwt)
+                                              || (has(self.method) && self.method
+                                              == 'ClientSecretPost')
+                                          - message: assertionAudience is required
+                                              when using privateKeyJwt
+                                            rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
+                                        location:
+                                          description: |-
+                                            Where the issued token is written to the backend request.
+                                            Defaults to Authorization: Bearer.
+                                          properties:
+                                            cookie:
+                                              properties:
+                                                name:
+                                                  maxLength: 256
+                                                  minLength: 1
+                                                  type: string
+                                              required:
+                                              - name
+                                              type: object
+                                            header:
+                                              properties:
+                                                name:
+                                                  description: HTTP header name; HTTP/2
+                                                    pseudo-headers (`:name`) are not
+                                                    supported
+                                                  maxLength: 256
+                                                  minLength: 1
+                                                  pattern: ^[A-Za-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                                  type: string
+                                                prefix:
+                                                  maxLength: 256
+                                                  minLength: 1
+                                                  type: string
+                                              required:
+                                              - name
+                                              type: object
+                                            queryParameter:
+                                              properties:
+                                                name:
+                                                  maxLength: 256
+                                                  minLength: 1
+                                                  type: string
+                                              required:
+                                              - name
+                                              type: object
+                                          type: object
+                                          x-kubernetes-validations:
+                                          - message: exactly one of the fields in
+                                              [header queryParameter cookie] must
+                                              be set
+                                            rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
+                                              == 1
+                                        path:
+                                          description: Token endpoint path; defaults
+                                            to "/". Must start with "/".
+                                          pattern: ^/
+                                          type: string
+                                        resources:
+                                          description: Resources sent to the token
+                                            endpoint.
+                                          items:
+                                            type: string
+                                          maxItems: 64
+                                          minItems: 1
+                                          type: array
+                                        scopes:
+                                          description: Scopes sent to the token endpoint.
+                                          items:
+                                            type: string
+                                          maxItems: 64
+                                          minItems: 1
+                                          type: array
+                                        url:
+                                          description: |-
+                                            HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
+                                            backend TLS. The host is used as-is, so a Service hostname gets no Service policies or load
+                                            balancing.
+                                          maxLength: 1024
+                                          minLength: 1
+                                          pattern: ^https?://[^/?#@]+(/[^?#]*)?$
+                                          type: string
+                                      required:
+                                      - clientAuth
+                                      type: object
+                                      x-kubernetes-validations:
+                                      - message: path may not be set when url is set
+                                        rule: 'has(self.url) ? !has(self.path) : true'
+                                      - message: clientAuth requires secretRef or
+                                          privateKeyJwt for client credentials
+                                        rule: has(self.clientAuth.secretRef) || has(self.clientAuth.privateKeyJwt)
+                                      - message: exactly one of the fields in [backendRef
+                                          url] must be set
+                                        rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0)
                                           == 1
                                     oauthTokenExchange:
                                       description: |-
@@ -11840,6 +12914,8 @@ spec:
                                                   description: Default 8192; 0 disables
                                                     the cache.
                                                   format: int32
+                                                  maximum: 2147483647
+                                                  minimum: 0
                                                   type: integer
                                               type: object
                                           type: object
@@ -11876,9 +12952,9 @@ spec:
                                                   - RS512
                                                   type: string
                                                 assertionAudience:
-                                                  description: Audience for the client
-                                                    assertion, typically the token
-                                                    endpoint URL.
+                                                  description: |-
+                                                    Audience for the client assertion, typically the token endpoint URL.
+                                                    For OIDC, defaults to the provider's token endpoint URL when omitted.
                                                   minLength: 1
                                                   type: string
                                                 certificateHeader:
@@ -11974,7 +13050,6 @@ spec:
                                                       == ''Secret'') : (has(self.kind)
                                                       && size(self.kind) > 0)'
                                               required:
-                                              - assertionAudience
                                               - signingKeyRef
                                               type: object
                                               x-kubernetes-validations:
@@ -12038,6 +13113,9 @@ spec:
                                             rule: has(self.secretRef) || has(self.privateKeyJwt)
                                               || (has(self.method) && self.method
                                               == 'ClientSecretPost')
+                                          - message: assertionAudience is required
+                                              when using privateKeyJwt
+                                            rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                                         grantType:
                                           description: RFC followed by the request.
                                             Defaults to TokenExchange (RFC 8693).
@@ -12262,22 +13340,23 @@ spec:
                                   type: object
                                   x-kubernetes-validations:
                                   - message: must specify credentials, or at most
-                                      one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/crossAppAccess/jwtSign
+                                      one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/crossAppAccess/jwtSign
                                       (credentials may be combined with a primary
                                       auth kind)
                                     rule: has(self.credentials) || has(self.key) ||
                                       has(self.secretRef) || has(self.passthrough)
                                       || has(self.aws) || has(self.azure) || has(self.gcp)
-                                      || has(self.oauthTokenExchange) || has(self.crossAppAccess)
-                                      || has(self.jwtSign)
+                                      || has(self.oauthTokenExchange) || has(self.oauthClientCredentials)
+                                      || has(self.crossAppAccess) || has(self.jwtSign)
                                   - message: location may only be set for key, secretRef,
                                       or passthrough auth
                                     rule: 'has(self.location) ? has(self.key) || has(self.secretRef)
                                       || has(self.passthrough) : true'
                                   - message: at most one of the fields in [key secretRef
                                       passthrough aws azure gcp oauthTokenExchange
-                                      crossAppAccess jwtSign] may be set
-                                    rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.crossAppAccess)?1:0)+(has(self.jwtSign)?1:0)
+                                      oauthClientCredentials crossAppAccess jwtSign]
+                                      may be set
+                                    rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.oauthClientCredentials)?1:0)+(has(self.crossAppAccess)?1:0)+(has(self.jwtSign)?1:0)
                                       <= 1
                                 http:
                                   description: Settings for managing HTTP requests
@@ -12423,6 +13502,7 @@ spec:
                                         For example: `X25519_MLKEM768,X25519`.
                                       items:
                                         enum:
+                                        - MLKEM1024
                                         - P-256
                                         - P-384
                                         - X25519
@@ -12904,6 +13984,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -12917,6 +14035,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -13378,6 +14500,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -13870,6 +14993,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -14387,6 +15511,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -15203,6 +16328,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -15727,6 +16853,44 @@ spec:
                                           minItems: 1
                                           type: array
                                           x-kubernetes-list-type: set
+                                        categoryThresholds:
+                                          description: |-
+                                            Per-category thresholds; omitted categories are never blocked.
+                                            Mutually exclusive with severityThreshold.
+                                          properties:
+                                            hate:
+                                              description: Hate category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            selfHarm:
+                                              description: SelfHarm category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            sexual:
+                                              description: Sexual category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                            violence:
+                                              description: Violence category threshold
+                                                (0-6). Content at or above this level
+                                                is blocked.
+                                              format: int32
+                                              maximum: 6
+                                              minimum: 0
+                                              type: integer
+                                          type: object
                                         haltOnBlocklistHit:
                                           description: When true, further analysis
                                             stops if a blocklist is hit.
@@ -15740,6 +16904,10 @@ spec:
                                           minimum: 0
                                           type: integer
                                       type: object
+                                      x-kubernetes-validations:
+                                      - message: severityThreshold and categoryThresholds
+                                          are mutually exclusive
+                                        rule: '!(has(self.severityThreshold) && has(self.categoryThresholds))'
                                     detectJailbreak:
                                       description: |-
                                         Checks content with the Detect Text Jailbreak API (Prompt Shields).
@@ -16201,6 +17369,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -16693,6 +17862,7 @@ spec:
                                                 For example: `X25519_MLKEM768,X25519`.
                                               items:
                                                 enum:
+                                                - MLKEM1024
                                                 - P-256
                                                 - P-384
                                                 - X25519
@@ -17522,6 +18692,7 @@ spec:
                                             For example: `X25519_MLKEM768,X25519`.
                                           items:
                                             enum:
+                                            - MLKEM1024
                                             - P-256
                                             - P-384
                                             - X25519
@@ -18491,6 +19662,8 @@ spec:
                                   maxEntries:
                                     description: Default 8192; 0 disables the cache.
                                     format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
                                     type: integer
                                 type: object
                             type: object
@@ -18575,8 +19748,9 @@ spec:
                                         - RS512
                                         type: string
                                       assertionAudience:
-                                        description: Audience for the client assertion,
-                                          typically the token endpoint URL.
+                                        description: |-
+                                          Audience for the client assertion, typically the token endpoint URL.
+                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                         minLength: 1
                                         type: string
                                       certificateHeader:
@@ -18661,7 +19835,6 @@ spec:
                                             == 0 || self.kind == ''Secret'') : (has(self.kind)
                                             && size(self.kind) > 0)'
                                     required:
-                                    - assertionAudience
                                     - signingKeyRef
                                     type: object
                                     x-kubernetes-validations:
@@ -18718,6 +19891,9 @@ spec:
                                     ClientSecretPost or PrivateKeyJwt
                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                     || (has(self.method) && self.method == 'ClientSecretPost')
+                                - message: assertionAudience is required when using
+                                    privateKeyJwt
+                                  rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                               path:
                                 description: Token endpoint path; defaults to "/".
                                   Must start with "/".
@@ -18823,8 +19999,9 @@ spec:
                                         - RS512
                                         type: string
                                       assertionAudience:
-                                        description: Audience for the client assertion,
-                                          typically the token endpoint URL.
+                                        description: |-
+                                          Audience for the client assertion, typically the token endpoint URL.
+                                          For OIDC, defaults to the provider's token endpoint URL when omitted.
                                         minLength: 1
                                         type: string
                                       certificateHeader:
@@ -18909,7 +20086,6 @@ spec:
                                             == 0 || self.kind == ''Secret'') : (has(self.kind)
                                             && size(self.kind) > 0)'
                                     required:
-                                    - assertionAudience
                                     - signingKeyRef
                                     type: object
                                     x-kubernetes-validations:
@@ -18966,6 +20142,9 @@ spec:
                                     ClientSecretPost or PrivateKeyJwt
                                   rule: has(self.secretRef) || has(self.privateKeyJwt)
                                     || (has(self.method) && self.method == 'ClientSecretPost')
+                                - message: assertionAudience is required when using
+                                    privateKeyJwt
+                                  rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                               path:
                                 description: Token endpoint path; defaults to "/".
                                   Must start with "/".
@@ -19148,6 +20327,24 @@ spec:
                             - RS384
                             - RS512
                             type: string
+                          claimExpressions:
+                            additionalProperties:
+                              description: A Common Expression Language (CEL) expression.
+                              maxLength: 16384
+                              minLength: 1
+                              type: string
+                            description: |-
+                              Per-request claims from CEL over the request, keyed by claim name.
+                              Names must not appear in claims; iat, exp, and nbf are reserved.
+                            maxProperties: 64
+                            minProperties: 1
+                            type: object
+                            x-kubernetes-validations:
+                            - message: claimExpressions may not set reserved claims
+                                iat, exp, or nbf
+                              rule: self.all(k, !(k in ['iat', 'exp', 'nbf']))
+                            - message: claimExpressions names must not be empty
+                              rule: self.all(k, k != '')
                           claims:
                             additionalProperties:
                               x-kubernetes-preserve-unknown-fields: true
@@ -19205,6 +20402,19 @@ spec:
                                 cookie] must be set
                               rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
                                 == 1
+                          requiredClaims:
+                            description: |-
+                              Claims that must be present in the token; a required claim whose
+                              expression fails or yields null rejects the request. Each entry must
+                              name a claim configured in claims or claimExpressions.
+                            items:
+                              type: string
+                            maxItems: 64
+                            type: array
+                            x-kubernetes-validations:
+                            - message: requiredClaims may not list reserved claims
+                                iat, exp, or nbf
+                              rule: self.all(k, !(k in ['iat', 'exp', 'nbf']))
                           signingKeyRef:
                             description: Secret providing the `signingKey` key with
                               a PEM-encoded RSA or EC private key.
@@ -19297,6 +20507,368 @@ spec:
                             cookie] must be set
                           rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
                             == 1
+                      oauthClientCredentials:
+                        description: |-
+                          OAuth 2.0 client credentials grant (RFC 6749 §4.4) authentication.
+                          If this configuration is invalid, requests using it are rejected.
+                        properties:
+                          additionalParams:
+                            additionalProperties:
+                              description: A Common Expression Language (CEL) expression.
+                              maxLength: 16384
+                              minLength: 1
+                              type: string
+                            description: |-
+                              Extra form params; values are CEL expressions over the incoming request.
+                              Parameters set by the gateway itself (for example `scope`, `audience`, or `client_id`) may not be overridden.
+                            maxProperties: 64
+                            type: object
+                            x-kubernetes-validations:
+                            - message: additionalParams may not override a reserved
+                                OAuth parameter
+                              rule: self.all(k, !(k.lowerAscii() in ['grant_type',
+                                'subject_token', 'subject_token_type', 'actor_token',
+                                'actor_token_type', 'assertion', 'audience', 'resource',
+                                'scope', 'requested_token_type', 'client_id', 'client_secret',
+                                'client_assertion', 'client_assertion_type']))
+                          audiences:
+                            description: Audiences sent to the token endpoint.
+                            items:
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            maxItems: 64
+                            minItems: 1
+                            type: array
+                          backendRef:
+                            description: Backend for this policy; mutually exclusive
+                              with `url`.
+                            properties:
+                              group:
+                                default: ""
+                                description: API group of the referent; empty selects
+                                  the core API group
+                                maxLength: 253
+                                pattern: ^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                              kind:
+                                default: Service
+                                description: Kind of the referent. Defaults to `Service`
+                                maxLength: 63
+                                minLength: 1
+                                pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                type: string
+                              name:
+                                description: Name of the referent
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                              namespace:
+                                description: Namespace of the referent; defaults to
+                                  the local namespace. Cross-namespace references
+                                  require a ReferenceGrant in the target namespace
+                                maxLength: 63
+                                minLength: 1
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                type: string
+                              port:
+                                description: Destination port; required when the referent
+                                  is a `Service`
+                                format: int32
+                                maximum: 65535
+                                minimum: 1
+                                type: integer
+                            required:
+                            - name
+                            type: object
+                            x-kubernetes-validations:
+                            - message: Must have port for Service reference
+                              rule: '(size(self.group) == 0 && self.kind == ''Service'')
+                                ? has(self.port) : true'
+                          cache:
+                            description: Response cache configuration.
+                            properties:
+                              inMemory:
+                                properties:
+                                  defaultTtl:
+                                    description: TTL used when the token endpoint
+                                      omits expires_in. Default 300s.
+                                    maxLength: 32
+                                    pattern: ^([0-9]{1,5}(h|m|s|ms)){1,4}$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: defaultTtl must be at least 1 second
+                                      rule: duration(self) >= duration('1s')
+                                  maxEntries:
+                                    description: Default 8192; 0 disables the cache.
+                                    format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
+                                    type: integer
+                                type: object
+                            type: object
+                          clientAuth:
+                            description: Client authentication for the token endpoint.
+                            properties:
+                              clientId:
+                                description: Client ID sent to the token endpoint.
+                                minLength: 1
+                                type: string
+                              method:
+                                description: Client authentication method. Defaults
+                                  to ClientSecretBasic.
+                                enum:
+                                - ClientSecretBasic
+                                - ClientSecretPost
+                                - PrivateKeyJwt
+                                type: string
+                              privateKeyJwt:
+                                description: Client assertion settings. Required when
+                                  method is PrivateKeyJwt.
+                                properties:
+                                  alg:
+                                    description: JWS signing algorithm. Defaults to
+                                      RS256.
+                                    enum:
+                                    - ES256
+                                    - ES384
+                                    - PS256
+                                    - RS256
+                                    - RS384
+                                    - RS512
+                                    type: string
+                                  assertionAudience:
+                                    description: |-
+                                      Audience for the client assertion, typically the token endpoint URL.
+                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
+                                    minLength: 1
+                                    type: string
+                                  certificateHeader:
+                                    description: JWS certificate header. Required
+                                      when certificateRef is set.
+                                    enum:
+                                    - x5c
+                                    - x5t#S256
+                                    type: string
+                                  certificateRef:
+                                    description: |-
+                                      PEM-encoded X.509 certificate chain, leaf first, for certificateHeader. The
+                                      leaf public key should match signingKeyRef; a mismatch only logs a warning
+                                      but the token endpoint will reject the assertions. Required when
+                                      certificateHeader is set. The key defaults to `certificate`.
+                                    properties:
+                                      group:
+                                        description: API group of the credential;
+                                          empty is the core group
+                                        type: string
+                                      key:
+                                        description: Key within the credential; the
+                                          default depends on the field
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      kind:
+                                        description: Kind of the credential; defaults
+                                          to `Secret`
+                                        type: string
+                                      name:
+                                        description: Name of the referenced credential
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                    x-kubernetes-validations:
+                                    - message: custom credential refs must set both
+                                        group and kind
+                                      rule: '(!has(self.group) || size(self.group)
+                                        == 0) ? (!has(self.kind) || size(self.kind)
+                                        == 0 || self.kind == ''Secret'') : (has(self.kind)
+                                        && size(self.kind) > 0)'
+                                  kid:
+                                    description: Optional JWS key ID header.
+                                    type: string
+                                  signingKeyRef:
+                                    description: PEM-encoded RSA or EC private key;
+                                      key defaults to `signingKey`.
+                                    properties:
+                                      group:
+                                        description: API group of the credential;
+                                          empty is the core group
+                                        type: string
+                                      key:
+                                        description: Key within the credential; the
+                                          default depends on the field
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      kind:
+                                        description: Kind of the credential; defaults
+                                          to `Secret`
+                                        type: string
+                                      name:
+                                        description: Name of the referenced credential
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                    x-kubernetes-validations:
+                                    - message: custom credential refs must set both
+                                        group and kind
+                                      rule: '(!has(self.group) || size(self.group)
+                                        == 0) ? (!has(self.kind) || size(self.kind)
+                                        == 0 || self.kind == ''Secret'') : (has(self.kind)
+                                        && size(self.kind) > 0)'
+                                required:
+                                - signingKeyRef
+                                type: object
+                                x-kubernetes-validations:
+                                - message: certificateRef and certificateHeader must
+                                    be set together
+                                  rule: has(self.certificateRef) == has(self.certificateHeader)
+                              secretRef:
+                                description: |-
+                                  Secret providing the `clientSecret` key by default; override via
+                                  `secretRef.key`. When omitted, client_id is sent without a secret, which
+                                  is only valid with ClientSecretPost.
+                                properties:
+                                  group:
+                                    description: API group of the credential; empty
+                                      is the core group
+                                    type: string
+                                  key:
+                                    description: Key within the credential; the default
+                                      depends on the field
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                  kind:
+                                    description: Kind of the credential; defaults
+                                      to `Secret`
+                                    type: string
+                                  name:
+                                    description: Name of the referenced credential
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                                x-kubernetes-map-type: atomic
+                                x-kubernetes-validations:
+                                - message: custom credential refs must set both group
+                                    and kind
+                                  rule: '(!has(self.group) || size(self.group) ==
+                                    0) ? (!has(self.kind) || size(self.kind) == 0
+                                    || self.kind == ''Secret'') : (has(self.kind)
+                                    && size(self.kind) > 0)'
+                            required:
+                            - clientId
+                            type: object
+                            x-kubernetes-validations:
+                            - message: privateKeyJwt settings require method PrivateKeyJwt
+                              rule: has(self.privateKeyJwt) == (has(self.method) &&
+                                self.method == 'PrivateKeyJwt')
+                            - message: secretRef is not valid with method PrivateKeyJwt
+                              rule: '!has(self.secretRef) || !has(self.method) ||
+                                self.method != ''PrivateKeyJwt'''
+                            - message: clientAuth without secretRef requires method
+                                ClientSecretPost or PrivateKeyJwt
+                              rule: has(self.secretRef) || has(self.privateKeyJwt)
+                                || (has(self.method) && self.method == 'ClientSecretPost')
+                            - message: assertionAudience is required when using privateKeyJwt
+                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
+                          location:
+                            description: |-
+                              Where the issued token is written to the backend request.
+                              Defaults to Authorization: Bearer.
+                            properties:
+                              cookie:
+                                properties:
+                                  name:
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                              header:
+                                properties:
+                                  name:
+                                    description: HTTP header name; HTTP/2 pseudo-headers
+                                      (`:name`) are not supported
+                                    maxLength: 256
+                                    minLength: 1
+                                    pattern: ^[A-Za-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                    type: string
+                                  prefix:
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                              queryParameter:
+                                properties:
+                                  name:
+                                    maxLength: 256
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                            type: object
+                            x-kubernetes-validations:
+                            - message: exactly one of the fields in [header queryParameter
+                                cookie] must be set
+                              rule: (has(self.header)?1:0)+(has(self.queryParameter)?1:0)+(has(self.cookie)?1:0)
+                                == 1
+                          path:
+                            description: Token endpoint path; defaults to "/". Must
+                              start with "/".
+                            pattern: ^/
+                            type: string
+                          resources:
+                            description: Resources sent to the token endpoint.
+                            items:
+                              type: string
+                            maxItems: 64
+                            minItems: 1
+                            type: array
+                          scopes:
+                            description: Scopes sent to the token endpoint.
+                            items:
+                              type: string
+                            maxItems: 64
+                            minItems: 1
+                            type: array
+                          url:
+                            description: |-
+                              HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
+                              backend TLS. The host is used as-is, so a Service hostname gets no Service policies or load
+                              balancing.
+                            maxLength: 1024
+                            minLength: 1
+                            pattern: ^https?://[^/?#@]+(/[^?#]*)?$
+                            type: string
+                        required:
+                        - clientAuth
+                        type: object
+                        x-kubernetes-validations:
+                        - message: path may not be set when url is set
+                          rule: 'has(self.url) ? !has(self.path) : true'
+                        - message: clientAuth requires secretRef or privateKeyJwt
+                            for client credentials
+                          rule: has(self.clientAuth.secretRef) || has(self.clientAuth.privateKeyJwt)
+                        - message: exactly one of the fields in [backendRef url] must
+                            be set
+                          rule: (has(self.backendRef)?1:0)+(has(self.url)?1:0) ==
+                            1
                       oauthTokenExchange:
                         description: |-
                           OAuth 2.0 token exchange (RFC 8693) / jwt-bearer (RFC 7523) authentication.
@@ -19464,6 +21036,8 @@ spec:
                                   maxEntries:
                                     description: Default 8192; 0 disables the cache.
                                     format: int32
+                                    maximum: 2147483647
+                                    minimum: 0
                                     type: integer
                                 type: object
                             type: object
@@ -19499,8 +21073,9 @@ spec:
                                     - RS512
                                     type: string
                                   assertionAudience:
-                                    description: Audience for the client assertion,
-                                      typically the token endpoint URL.
+                                    description: |-
+                                      Audience for the client assertion, typically the token endpoint URL.
+                                      For OIDC, defaults to the provider's token endpoint URL when omitted.
                                     minLength: 1
                                     type: string
                                   certificateHeader:
@@ -19585,7 +21160,6 @@ spec:
                                         == 0 || self.kind == ''Secret'') : (has(self.kind)
                                         && size(self.kind) > 0)'
                                 required:
-                                - assertionAudience
                                 - signingKeyRef
                                 type: object
                                 x-kubernetes-validations:
@@ -19642,6 +21216,8 @@ spec:
                                 ClientSecretPost or PrivateKeyJwt
                               rule: has(self.secretRef) || has(self.privateKeyJwt)
                                 || (has(self.method) && self.method == 'ClientSecretPost')
+                            - message: assertionAudience is required when using privateKeyJwt
+                              rule: '!has(self.privateKeyJwt) || has(self.privateKeyJwt.assertionAudience)'
                           grantType:
                             description: RFC followed by the request. Defaults to
                               TokenExchange (RFC 8693).
@@ -19855,20 +21431,20 @@ spec:
                             (has(self.kind) && size(self.kind) > 0)'
                     type: object
                     x-kubernetes-validations:
-                    - message: must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/crossAppAccess/jwtSign
+                    - message: must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/crossAppAccess/jwtSign
                         (credentials may be combined with a primary auth kind)
                       rule: has(self.credentials) || has(self.key) || has(self.secretRef)
                         || has(self.passthrough) || has(self.aws) || has(self.azure)
-                        || has(self.gcp) || has(self.oauthTokenExchange) || has(self.crossAppAccess)
-                        || has(self.jwtSign)
+                        || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials)
+                        || has(self.crossAppAccess) || has(self.jwtSign)
                     - message: location may only be set for key, secretRef, or passthrough
                         auth
                       rule: 'has(self.location) ? has(self.key) || has(self.secretRef)
                         || has(self.passthrough) : true'
                     - message: at most one of the fields in [key secretRef passthrough
-                        aws azure gcp oauthTokenExchange crossAppAccess jwtSign] may
-                        be set
-                      rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.crossAppAccess)?1:0)+(has(self.jwtSign)?1:0)
+                        aws azure gcp oauthTokenExchange oauthClientCredentials crossAppAccess
+                        jwtSign] may be set
+                      rule: (has(self.key)?1:0)+(has(self.secretRef)?1:0)+(has(self.passthrough)?1:0)+(has(self.aws)?1:0)+(has(self.azure)?1:0)+(has(self.gcp)?1:0)+(has(self.oauthTokenExchange)?1:0)+(has(self.oauthClientCredentials)?1:0)+(has(self.crossAppAccess)?1:0)+(has(self.jwtSign)?1:0)
                         <= 1
                   authorization:
                     description: |-
@@ -19984,6 +21560,7 @@ spec:
                               Maximum number of authorization results to keep in
                               the cache. If unset, this defaults to 10000.
                             format: int32
+                            maximum: 2147483647
                             minimum: 1
                             type: integer
                           ttl:
@@ -20178,6 +21755,7 @@ spec:
                               When both consecutiveFailures and healthThreshold are set, the backend is evicted when either condition is met.
                               When neither is set, a single unhealthy response can trigger eviction.
                             format: int32
+                            maximum: 2147483647
                             minimum: 0
                             type: integer
                           duration:
@@ -20859,6 +22437,7 @@ spec:
                           For example: `X25519_MLKEM768,X25519`.
                         items:
                           enum:
+                          - MLKEM1024
                           - P-256
                           - P-384
                           - X25519
