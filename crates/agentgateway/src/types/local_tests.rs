@@ -129,9 +129,11 @@ fn test_oidc_policy() -> super::FilterOrPolicy {
 			token_endpoint_auth: None,
 			jwks: Some(FileInlineOrRemote::Inline(TEST_OIDC_JWKS.to_string())),
 			client_id: "client-id".into(),
-			client_secret: SecretString::new("client-secret".into()),
+			client_secret: Some(SecretString::new("client-secret".into())),
+			private_key_jwt: None,
 			redirect_uri: "http://localhost:3000/oauth/callback".into(),
 			scopes: vec![],
+			authorization_params: Default::default(),
 			session_ttl: None,
 			login: None,
 			logout: None,
@@ -1430,7 +1432,9 @@ ui:
 			_ => None,
 		})
 		.expect("UI OIDC policy");
-	let oidc = &oidc[0].pol;
+	let crate::http::oidc::OidcAuthentication::Valid(oidc) = &*oidc[0].pol else {
+		panic!("UI OIDC policy is invalid");
+	};
 	assert_eq!(oidc.redirect_uri.callback_path.path(), "/oauth/callback");
 	assert_eq!(
 		oidc.login.as_ref().and_then(|v| v.redirect.as_deref()),
@@ -2308,6 +2312,7 @@ config:
 	let tracing = v.get("frontendPolicies").unwrap().get("tracing").unwrap();
 	let policies = tracing
 		.get("policies")
+		.and_then(|p| p.get("policies"))
 		.and_then(serde_json::Value::as_array)
 		.expect("https tracing endpoint should add backend TLS policy");
 	assert!(

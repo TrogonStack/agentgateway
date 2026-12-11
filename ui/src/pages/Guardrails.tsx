@@ -9,7 +9,7 @@ import googleCloudIcon from '@/assets/providers/googlecloud.svg';
 import openAiIcon from '@/assets/providers/openai.svg';
 import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
-import { UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
+import { UnsupportedInForm, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import {
 	ConfirmDialog,
@@ -22,6 +22,7 @@ import {
 	StatusBanner,
 	YamlBlock
 } from '@/components/Primitives';
+import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { setLlmGuardrails } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type {
@@ -36,9 +37,15 @@ import type {
 	RequestRejection1,
 	Webhook
 } from '@/gateway-config';
-import { useDeleteConfigResource, useLlmConfigData, useUpsertPolicyResource } from '@/hooks';
+import {
+	useConfigResourcesByKind,
+	useDeleteConfigResource,
+	useRawGatewayConfig,
+	useRuntimeInfo,
+	useUpsertPolicyResource
+} from '@/hooks';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
-import { BackendPoliciesField } from '@/policies/PolicyFormControls';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
 import { cleanEmpty } from '@/policies/policyUtils';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmGuardrail } from '@/types';
@@ -159,22 +166,22 @@ const requestGuardKinds: Array<EnumSelectorOption<GuardKind>> = [
 	{
 		value: 'openAIModeration',
 		label: 'OpenAI Moderation',
-		icon: <GuardrailProviderIcon src={openAiIcon} alt="" />
+		icon: <ProviderOptionIcon src={openAiIcon} />
 	},
 	{
 		value: 'bedrockGuardrails',
 		label: 'Bedrock Guardrails',
-		icon: <GuardrailProviderIcon src={bedrockIcon} alt="" />
+		icon: <ProviderOptionIcon src={bedrockIcon} />
 	},
 	{
 		value: 'googleModelArmor',
 		label: 'Google Model Armor',
-		icon: <GuardrailProviderIcon src={googleCloudIcon} alt="" />
+		icon: <ProviderOptionIcon src={googleCloudIcon} />
 	},
 	{
 		value: 'azureContentSafety',
 		label: 'Azure Content Safety',
-		icon: <GuardrailProviderIcon src={azureIcon} alt="" />
+		icon: <ProviderOptionIcon src={azureIcon} />
 	}
 ];
 
@@ -182,19 +189,19 @@ const responseGuardKinds: Array<EnumSelectorOption<GuardKind>> = requestGuardKin
 	kind => kind.value !== 'openAIModeration'
 );
 
-function GuardrailProviderIcon(props: { src: string; alt: string }) {
-	return <img className="guardrail-provider-icon" src={props.src} alt={props.alt} />;
-}
-
 export function GuardrailsPage() {
-	const { config, rawConfig, hybrid, policies, isLoading, error } = useLlmConfigData();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const policyQuery = useConfigResourcesByKind('llm.policy');
+	const resource = policyQuery.data?.resources.find(resource => resource.id === 'guardrails');
+	const guardrails = (resource?.value ?? null) as LlmGuardrail | null;
+	const fileOwned = resource?.source === 'file';
+	const isLoading = runtime.isLoading || policyQuery.isLoading;
+	const error = runtime.error ?? policyQuery.error;
+	const diffConfig = useRawGatewayConfig({ enabled: !isLoading && !(hybrid && !fileOwned) });
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
-	const guardrails = (policies.guardrails ?? null) as LlmGuardrail | null;
-	const fileOwned = Boolean(
-		rawConfig.data?.llm?.policies && Object.hasOwn(rawConfig.data.llm.policies, 'guardrails')
-	);
 	const saving = upsertPolicy.isPending || deleteResource.isPending;
 	const saveError = upsertPolicy.error?.message ?? deleteResource.error?.message ?? null;
 	const [removeAllOpen, setRemoveAllOpen] = useState(false);
@@ -248,11 +255,15 @@ export function GuardrailsPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
+				) : policyQuery.forbidden ? (
+					<StatusBanner state="warn" title="Guardrails are hidden">
+						Your access does not include viewing LLM policies.
+					</StatusBanner>
 				) : (
 					<GuardrailsEditor
 						key={JSON.stringify(guardrails ?? emptyGuardrails())}
 						initial={guardrails ?? emptyGuardrails()}
-						config={config.data}
+						config={diffConfig.data}
 						help={help}
 						databaseBacked={hybrid && !fileOwned}
 						saving={saving}
@@ -396,6 +407,7 @@ function GuardrailSection(props: {
 			? 'Inspect prompts before they reach the upstream model.'
 			: 'Inspect model output before it is returned to the caller.';
 	const addOpen = guardDrawer === `${props.phase}:new`;
+	const rows = useRowKeys(props.guards.length);
 	const editingIndex = guardDrawerIndex(guardDrawer, props.phase, props.guards.length);
 
 	function closeGuardDrawer() {
@@ -421,8 +433,7 @@ function GuardrailSection(props: {
 				{props.guards.length === 0 ? <p className="muted-copy">No guards configured.</p> : null}
 				{props.guards.map((guard, index) => (
 					<GuardCard
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						key={index}
+						key={rows.keys[index]}
 						phase={props.phase}
 						guard={guard}
 						index={index}
@@ -461,6 +472,7 @@ function GuardrailSection(props: {
 						confirmLabel="Remove guardrail"
 						onCancel={() => setDeletingIndex(null)}
 						onConfirm={() => {
+							rows.remove(deletingIndex);
 							props.onChange(props.guards.filter((_, guardIndex) => guardIndex !== deletingIndex));
 							setDeletingIndex(null);
 						}}
@@ -525,6 +537,7 @@ function AddGuardModal(props: {
 					<Button onClick={requestClose}>Cancel</Button>
 					<DrawerSaveButton
 						disabled={!merged.value}
+						reason="Choose a guard type first."
 						onClick={() => guard && merged.value && props.onAdd(withValue(guard, merged.value))}
 					>
 						<Plus size={16} />
@@ -729,11 +742,11 @@ function GuardFields(props: {
 			{props.guard.kind !== 'builtin' && props.guard.kind !== 'regex' ? (
 				<>
 					<RemoteGuardFields help={props.help} guard={props.guard} onChange={patch} />
-					<BackendPoliciesField
-						key={props.guard.kind}
-						help={props.help}
-						value={props.guard.policies}
-						onChange={policies => patch({ policies })}
+					<TrafficPolicySection
+						title="Backend policies"
+						schemaRoot="SimpleLocalBackendPolicies"
+						policies={props.guard.policies as Record<string, unknown> | null | undefined}
+						onChange={policies => patch({ policies: policies ?? undefined })}
 					/>
 					{props.guard.action === 'reject' ? (
 						<RejectionFields
@@ -1300,6 +1313,7 @@ function PatternList(props: {
 	patterns: string[];
 	onChange: (patterns: string[]) => void;
 }) {
+	const rows = useRowKeys(props.patterns.length);
 	return (
 		<FieldGroup
 			className="guardrail-pattern-list"
@@ -1308,8 +1322,7 @@ function PatternList(props: {
 			tooltip={props.help.field<RegexRules>('RegexRules', 'rules')}
 		>
 			{props.patterns.map((pattern, index) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-				<div className="guardrail-pattern-row" key={index}>
+				<div className="guardrail-pattern-row" key={rows.keys[index]}>
 					<Input
 						className="mono-input"
 						value={pattern}
@@ -1327,9 +1340,10 @@ function PatternList(props: {
 						danger
 						aria-label="Remove pattern"
 						icon={<Trash2 size={16} />}
-						onClick={() =>
-							props.onChange(props.patterns.filter((_, itemIndex) => itemIndex !== index))
-						}
+						onClick={() => {
+							rows.remove(index);
+							props.onChange(props.patterns.filter((_, itemIndex) => itemIndex !== index));
+						}}
 					/>
 				</div>
 			))}

@@ -1,16 +1,16 @@
-import Editor from '@monaco-editor/react';
 import { Button, Tag } from 'antd';
 import { Braces, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import type * as Monaco from 'monaco-editor';
 import { useState } from 'react';
 
-import { celEditorOptions, celLanguage, configureCelMonaco } from '@/celMonaco';
-import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
+import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
+import { lazyEditor } from '@/components/lazyEditor';
 import { ButtonLink, EmptyState, StatusBanner } from '@/components/Primitives';
-import { monacoTheme } from '@/monacoWorkers';
 import type { AuthorizationDraft } from '@/policies/types';
-import { useTheme } from '@/theme';
+
+const AuthorizationRuleMonaco = lazyEditor(() =>
+	import('@/policies/AuthorizationRuleMonaco').then(module => module.AuthorizationRuleMonaco)
+);
 
 type RuleEffect = 'allow' | 'deny' | 'require';
 type AuthzRule = {
@@ -43,12 +43,12 @@ export function AuthorizationPolicyEditor(props: {
 	saving: boolean;
 	onSave: (authorization: AuthorizationDraft) => void;
 }) {
-	const { theme } = useTheme();
 	const [rules, setRules] = useState<AuthzRule[]>(() => initialRules(props.authorization));
 	const [editingIndex, setEditingIndex] = useState<number | null>(() => (rules.length ? 0 : null));
 	const [errors, setErrors] = useState<Record<number, string>>({});
 	const [summaryError, setSummaryError] = useState<string | null>(null);
 	const merged = useMergedEdits(props.authorization, buildAuthorization(rules));
+	const rows = useRowKeys(rules.length);
 
 	function addRule() {
 		setRules(current => [
@@ -89,6 +89,7 @@ export function AuthorizationPolicyEditor(props: {
 	}
 
 	function removeRule(index: number) {
+		rows.remove(index);
 		setRules(current => current.filter((_, ruleIndex) => ruleIndex !== index));
 		setErrors(current => remapErrorsAfterDelete(current, index));
 		setEditingIndex(current => {
@@ -150,8 +151,7 @@ export function AuthorizationPolicyEditor(props: {
 						return (
 							<section
 								className={errors[index] ? 'authz-rule-card invalid' : 'authz-rule-card'}
-								// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-								key={index}
+								key={rows.keys[index]}
 							>
 								<div className="authz-rule-header">
 									<div>
@@ -206,18 +206,9 @@ export function AuthorizationPolicyEditor(props: {
 								</div>
 								{editing ? (
 									<div className={errors[index] ? 'editor-wrap mini invalid' : 'editor-wrap mini'}>
-										<Editor
-											beforeMount={configureCelMonaco}
-											language={celLanguage}
-											theme={monacoTheme(theme)}
+										<AuthorizationRuleEditor
 											value={rule.expression}
-											onChange={value => updateRule(index, value ?? '')}
-											onMount={configureMiniEditor}
-											options={{
-												...celEditorOptions,
-												lineNumbers: 'off',
-												wordWrap: 'on'
-											}}
+											onChange={value => updateRule(index, value)}
 										/>
 									</div>
 								) : null}
@@ -248,8 +239,9 @@ export function pendingCelExpression() {
 	return expression;
 }
 
-function configureMiniEditor(editor: Monaco.editor.IStandaloneCodeEditor) {
-	editor.focus();
+function AuthorizationRuleEditor(props: { value: string; onChange: (value: string) => void }) {
+	const [focusedOnRequest] = useState(() => document.activeElement);
+	return <AuthorizationRuleMonaco {...props} focusedOnRequest={focusedOnRequest} />;
 }
 
 function initialRules(authorization: AuthorizationDraft | null | undefined): AuthzRule[] {

@@ -65,6 +65,8 @@ type AgentgatewayBackendSpec struct {
 	A2A *A2ABackend `json:"a2a,omitempty"`
 
 	// LLM backend.
+	// This field is discouraged. Use AgentgatewayModel for new configurations.
+	// Clients can then select a model by name on shared LLM endpoints.
 	// +optional
 	AI *AIBackend `json:"ai,omitempty"`
 
@@ -190,7 +192,7 @@ type NamedLLMProvider struct {
 }
 
 // Large language model provider that the backend routes requests to.
-// +kubebuilder:validation:ExactlyOneOf=openai;azureopenai;azure;anthropic;gemini;vertexai;bedrock;custom;copilot
+// +kubebuilder:validation:ExactlyOneOf=openai;azureopenai;azure;anthropic;gemini;vertexai;bedrock;custom;copilot;databricks
 // +kubebuilder:validation:XValidation:rule="has(self.host) || has(self.port) ? has(self.host) && has(self.port) : true",message="both host and port must be set together"
 // +kubebuilder:validation:XValidation:rule="has(self.custom) ? has(self.custom.backendRef) != has(self.host) : true",message="custom providers must specify exactly one of backendRef or host and port"
 // +kubebuilder:validation:XValidation:rule="!(has(self.path) && has(self.pathPrefix))",message="path and pathPrefix are mutually exclusive"
@@ -213,6 +215,10 @@ type LLMProvider struct {
 	// Supports both Azure OpenAI and Azure AI Foundry resource types.
 	// +optional
 	Azure *AzureConfig `json:"azure,omitempty"`
+
+	// Databricks provider settings.
+	// +optional
+	Databricks *DatabricksConfig `json:"databricks,omitempty"`
 
 	// Anthropic provider settings.
 	// +optional
@@ -515,6 +521,24 @@ type AzureConfig struct {
 	Model *ShortString `json:"model,omitempty"`
 }
 
+// Settings for the [Databricks](https://docs.databricks.com/aws/en/ai-gateway/) LLM provider.
+// Requests use the workspace's Unity AI Gateway, where models are addressed by their Unity
+// Catalog name, such as `system.ai.claude-sonnet-4-5`.
+type DatabricksSettings struct {
+	// The Databricks workspace host, such as `my-workspace.cloud.databricks.com`.
+	// +required
+	Workspace ShortString `json:"workspace"`
+}
+
+type DatabricksConfig struct {
+	DatabricksSettings `json:",inline"`
+
+	// Model name override, such as `system.ai.claude-sonnet-4-5`.
+	// If unset, the model name is taken from the request.
+	// +optional
+	Model *ShortString `json:"model,omitempty"`
+}
+
 // Settings for the GitHub Copilot LLM provider.
 type CopilotConfig struct {
 	// Model name override.
@@ -708,6 +732,32 @@ type McpTargetSelector struct {
 	// With `selector`, the condition applies to each selected target.
 	// +optional
 	Condition *CELExpression `json:"condition,omitempty"`
+
+	// Caching for list responses (`tools/list`, `prompts/list`, ...) that the
+	// server does not mark as cacheable for everyone: responses with `private`
+	// cache scope, `ttlMs: 0`, or no `ttlMs`. `ttlMs: 0` is what most SDKs send
+	// by default, so it is treated like a missing hint. Responses the server
+	// marks `public` with a positive `ttlMs` are always cached for that TTL.
+	// With `selector`, the cache applies to each selected target.
+	// +optional
+	ListCache *McpListCache `json:"listCache,omitempty"`
+}
+
+type McpListCache struct {
+	// How long to cache a response. Capped by the server's `ttlMs` when it
+	// is positive.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="ttl must be positive"
+	// +required
+	TTL Duration `json:"ttl"`
+
+	// CEL expression identifying who may share a cached response. Requests
+	// that evaluate to the same string share entries; responses are not
+	// cached for requests where it does not evaluate to a string. Use verified
+	// identity such as `jwt.sub`: a client-controlled value such as a request
+	// header lets any client read another user's cached list. To share entries
+	// across all requests, use a constant string such as `"'all'"`.
+	// +required
+	Key CELExpression `json:"key"`
 }
 
 const (

@@ -21,8 +21,28 @@ info:
 {
   "response": {
     "id": "[id]",
+<<<<<<< HEAD
     "status": "failed",
     "output": [],
+=======
+    "status": "incomplete",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": ""
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "incomplete"
+      }
+    ],
+>>>>>>> 9cfee97e508efbb875be6a570d457a706157c606
     "model": "input-model",
     "usage": {
       "input_tokens": 10,
@@ -36,9 +56,8 @@ info:
       "total_tokens": 10
     },
     "created_at": "[date]",
-    "error": {
-      "code": "content_filter",
-      "message": "Content filtered"
+    "incomplete_details": {
+      "reason": "content_filter"
     },
     "object": "response"
   },

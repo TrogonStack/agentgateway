@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
@@ -44,7 +45,7 @@ func TestConformance(t *testing.T) {
 	}
 
 	// Configure profiles and exempt features based on detected channel
-	profiles := sets.New(suite.GatewayGRPCConformanceProfileName, suite.GatewayHTTPConformanceProfileName, suite.GatewayTCPConformanceProfileName)
+	profiles := sets.New(suite.GatewayGRPCConformanceProfileName, suite.GatewayHTTPConformanceProfileName, suite.GatewayTCPConformanceProfileName, suite.GatewayUDPConformanceProfileName)
 	if channel == features.FeatureChannelExperimental {
 		profiles.Insert(suite.GatewayTLSConformanceProfileName)
 	}
@@ -84,6 +85,8 @@ func TestConformance(t *testing.T) {
 	options.Debug = true
 	// The cluster is torn down after the run, so don't wait on namespace deletion.
 	options.CleanupBaseResources = false
+	// Keep per-attempt request timeouts short so dropped initial UDP/TLS probes retry quickly.
+	options.TimeoutConfig.RequestTimeout = 2 * time.Second
 
 	t.Logf("Running conformance tests with\nprofiles: %+v %v\n", profiles, options.RunTest)
 	conformance.RunConformanceWithOptions(t, options)
